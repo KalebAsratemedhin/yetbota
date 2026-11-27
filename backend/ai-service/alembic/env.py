@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.adapters.postgres.base import Base
+from app.adapters.postgres.session import asyncpg_database_url
 from app.config import get_settings
 
 # Import models here when they exist so metadata is complete:
@@ -23,7 +24,10 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# Same normalization as the app engine; "%" escaped for configparser.
+config.set_main_option(
+    "sqlalchemy.url", asyncpg_database_url(settings.database_url).replace("%", "%%")
+)
 
 
 def run_migrations_offline() -> None:

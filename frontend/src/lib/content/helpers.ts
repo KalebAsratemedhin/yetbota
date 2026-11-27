@@ -95,12 +95,29 @@ export function placeTitle(post: { title?: string; caption?: string }): string {
   return "Untitled place";
 }
 
+/**
+ * Still image for a Cloudinary video: first frame as JPEG
+ * (`/video/upload/so_0/<id>.jpg`). Null for non-Cloudinary URLs.
+ */
+export function videoPosterUrl(url: string): string | null {
+  const marker = "/video/upload/";
+  const i = url.indexOf(marker);
+  if (i === -1) return null;
+  const head = url.slice(0, i + marker.length);
+  const tail = url.slice(i + marker.length).replace(/[?#].*$/, "");
+  const withJpg = /\.[a-z0-9]+$/i.test(tail)
+    ? tail.replace(/\.[a-z0-9]+$/i, ".jpg")
+    : `${tail}.jpg`;
+  return `${head}so_0/${withJpg}`;
+}
+
+/** Image URL usable in <img>: first image, else a video's poster frame. */
 export function coverUrl(post: { media: { kind: string; url: string; sort_order: number }[] }): string | null {
   const sorted = [...post.media].sort((a, b) => a.sort_order - b.sort_order);
   const image = sorted.find((m) => m.kind === "image");
-  if (image) return image.url;
+  if (image?.url?.trim()) return image.url.trim();
   const video = sorted.find((m) => m.kind === "video");
-  return video?.url ?? null;
+  return video?.url ? videoPosterUrl(video.url.trim()) : null;
 }
 
 export function formatCoord(lat: number, lng: number): string {

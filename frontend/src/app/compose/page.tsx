@@ -195,6 +195,19 @@ function ComposeContent() {
           bytes: file.size,
         };
 
+        // The server rejects clips over the max; flag it here instead of at publish.
+        const maxMs = DEFAULT_MAX_CLIP_SEC * 1000;
+        if (kind !== "image" && (asset.duration_ms ?? 0) > maxMs) {
+          const msg = `Clip is ${((asset.duration_ms ?? 0) / 1000).toFixed(2)}s; max is ${DEFAULT_MAX_CLIP_SEC}s. Edit it shorter.`;
+          patchPreview(id, {
+            uploadStatus: "error",
+            uploadProgress: 0,
+            uploadError: msg,
+          });
+          toast.error(msg);
+          return;
+        }
+
         patchPreview(id, {
           uploadStatus: "ready",
           uploadProgress: 100,
@@ -205,15 +218,14 @@ function ComposeContent() {
         if (ctrl.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
           return;
         }
-        const msg =
-          err instanceof Error ? err.message : "Upload failed. Try again.";
+        const msg = "Upload failed. Try again.";
         patchPreview(id, {
           uploadStatus: "error",
           uploadProgress: 0,
           uploadError: msg,
         });
         toast.error("Upload failed", {
-          description: getApiErrorMessage(err, msg),
+          description: getApiErrorMessage(err, "Please try again."),
         });
       } finally {
         abortById.current.delete(id);
@@ -417,9 +429,9 @@ function ComposeContent() {
       if (mode === "images_audio" && audios[0]) {
         openClipStudio(audios[0], "audio");
       }
-    } catch (err) {
+    } catch {
       toast.error("Could not add media", {
-        description: err instanceof Error ? err.message : undefined,
+        description: "Please try another file.",
       });
     } finally {
       if (fileRef.current) fileRef.current.value = "";
@@ -562,7 +574,7 @@ function ComposeContent() {
       router.push(`/posts/${post.id}`);
     } catch (err) {
       toast.error(isEdit ? "Could not update post" : "Could not publish", {
-        description: getApiErrorMessage(err, "Check content-service and Cloudinary config."),
+        description: getApiErrorMessage(err, "Please try again in a moment."),
       });
     } finally {
       setBusy(false);

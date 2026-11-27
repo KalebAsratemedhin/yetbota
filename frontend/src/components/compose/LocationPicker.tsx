@@ -81,10 +81,10 @@ export default function LocationPicker({
           await pick(coords.lat, coords.lng, coords.label);
           toast.success("Location set from Maps link");
         })
-        .catch((err: unknown) => {
+        .catch(() => {
           if (cancelled) return;
           toast.error("Could not use Maps link", {
-            description: err instanceof Error ? err.message : undefined,
+            description: "Check the link, or pick the spot on the map.",
           });
           setResolvedFor(debounced);
         })
@@ -171,9 +171,9 @@ export default function LocationPicker({
       const coords = await resolveGoogleMapsLink(trimmed);
       await pick(coords.lat, coords.lng, coords.label);
       toast.success("Location set from Maps link");
-    } catch (err: unknown) {
+    } catch {
       toast.error("Could not use Maps link", {
-        description: err instanceof Error ? err.message : undefined,
+        description: "Check the link, or pick the spot on the map.",
       });
       setResolvedFor(trimmed);
     } finally {

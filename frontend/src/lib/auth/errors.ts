@@ -26,24 +26,41 @@ export function getApiErrorPayload(error: unknown): ApiErrorPayload | null {
   return null;
 }
 
-export function getApiErrorMessage(error: unknown, fallback = "Something went wrong"): string {
+/**
+ * User-facing message for a failed request. Never returns raw server text
+ * (field names, limits, stack traces); only fixed, friendly copy.
+ */
+export function getApiErrorMessage(error: unknown, fallback = "Something went wrong. Please try again."): string {
   const payload = getApiErrorPayload(error);
   if (payload) {
-    const detail = payload.details?.[0]?.message;
-    if (detail) return detail;
-    return payload.message || fallback;
-  }
-
-  if (!error || typeof error !== "object") return fallback;
-
-  const err = error as FetchBaseQueryError;
-  if ("status" in err) {
-    if (err.status === "FETCH_ERROR") {
-      return "Unable to connect. Please check your connection and try again.";
+    if (payload.details?.some((d) => d.field.endsWith("duration_ms"))) {
+      return "Clips must be 10 seconds or shorter.";
     }
-    if (err.status === 401) return "Invalid username or password";
-    if (err.status === 409) return "Username is already taken";
+    switch (payload.code) {
+      case "INVALID_CREDENTIALS":
+        return "Incorrect username or password.";
+      case "USERNAME_TAKEN":
+        return "That username is already taken.";
+      case "UNAUTHORIZED":
+        return "Please sign in and try again.";
+      case "NOT_FOUND":
+        return "We couldn't find that. It may have been removed.";
+      case "VALIDATION_FAILED":
+        return "Some details aren't valid. Please check and try again.";
+    }
   }
+
+  if (!error || typeof error !== "object" || !("status" in error)) return fallback;
+
+  const status = (error as FetchBaseQueryError).status;
+  if (status === "FETCH_ERROR" || status === "TIMEOUT_ERROR") {
+    return "Unable to connect. Please check your connection and try again.";
+  }
+  if (status === 401) return "Please sign in and try again.";
+  if (status === 403) return "You don't have permission to do that.";
+  if (status === 404) return "We couldn't find that. It may have been removed.";
+  if (status === 413) return "That file is too large.";
+  if (status === 429) return "Too many attempts. Please wait a moment and try again.";
 
   return fallback;
 }

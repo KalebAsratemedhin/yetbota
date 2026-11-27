@@ -23,7 +23,7 @@ import {
 } from "@/lib/api/socialApi";
 import UserAvatar from "@/components/shared/UserAvatar";
 import type { Post } from "@/lib/content/types";
-import { placeTitle } from "@/lib/content/helpers";
+import { coverUrl, placeTitle } from "@/lib/content/helpers";
 import { cn } from "@/lib/utils";
 
 const RAIL_LIMIT = 5;
@@ -36,11 +36,6 @@ function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
   return String(n);
-}
-
-function postThumb(post: Post): string | null {
-  const m = post.media.find((x) => x.kind === "image") ?? post.media[0];
-  return m?.url?.trim() || null;
 }
 
 function SkeletonPulse({ className }: { className?: string }) {
@@ -155,7 +150,7 @@ function TrendingPostRow({
   dense?: boolean;
   onNavigate?: () => void;
 }) {
-  const thumb = postThumb(post);
+  const thumb = coverUrl(post);
   const caption = placeTitle(post);
 
   return (

@@ -1,5 +1,6 @@
 import { fetchFile } from "@ffmpeg/util";
 import { encodeAudioClip } from "@/lib/media/encodeAudio";
+import { CLIP_DURATION_HEADROOM_SEC } from "@/lib/media/constants";
 import { getFFmpeg } from "@/lib/media/ffmpegLoader";
 import { rangeDuration } from "@/lib/media/range";
 import type { ClipEncodeOptions, ClipKind, ClipRange, ClipResult } from "@/lib/media/types";
@@ -250,7 +251,9 @@ export async function encodeClipOrPassthrough(
 ): Promise<ClipResult> {
   const coversWhole =
     range.start <= 0.05 && range.end >= sourceDurationSec - 0.05;
-  const shortEnough = sourceDurationSec <= options.maxDurationSec + 0.25;
+  // Strictly under the server limit — no tolerance above it.
+  const shortEnough =
+    sourceDurationSec <= options.maxDurationSec - CLIP_DURATION_HEADROOM_SEC;
 
   if (coversWhole && shortEnough) {
     options.onProgress?.({ phase: "done", ratio: 1, message: "Ready" });
@@ -262,5 +265,11 @@ export async function encodeClipOrPassthrough(
     };
   }
 
-  return encodeClip(file, kind, range, options);
+  // Leave headroom so the encoded file never measures over the limit.
+  const cap = options.maxDurationSec - CLIP_DURATION_HEADROOM_SEC;
+  const capped: ClipRange =
+    rangeDuration(range) > cap
+      ? { start: range.start, end: range.start + cap }
+      : range;
+  return encodeClip(file, kind, capped, options);
 }

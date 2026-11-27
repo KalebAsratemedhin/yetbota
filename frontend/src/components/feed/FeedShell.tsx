@@ -12,11 +12,14 @@ export default function FeedShell({
   children,
   className,
   railTop,
+  railFallbackToTop,
 }: {
   children: ReactNode;
   className?: string;
   /** Rendered at the top of the trending sidebar (home explore tabs). */
   railTop?: ReactNode;
+  /** Show top creators/places in the rail when nothing is trending. */
+  railFallbackToTop?: boolean;
 }) {
   return (
     <div
@@ -27,7 +30,7 @@ export default function FeedShell({
       )}
     >
       <div className="sticky top-24 hidden w-60 shrink-0 self-start xl:block">
-        <TrendingRail top={railTop} />
+        <TrendingRail top={railTop} fallbackToTop={railFallbackToTop} />
       </div>
       <div className="min-w-0 flex-1">{children}</div>
     </div>

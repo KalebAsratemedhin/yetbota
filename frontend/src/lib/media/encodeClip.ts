@@ -146,7 +146,7 @@ async function execVideoStrategies(
       }
       lastErr = `Encoder exited with code ${code}`;
     } catch (err) {
-      lastErr = err instanceof Error ? err.message : "Encoding failed";
+      lastErr = err instanceof Error ? err.message : String(err || "Encoding failed");
     }
   }
   throw new Error(lastErr);

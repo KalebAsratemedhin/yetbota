@@ -24,6 +24,8 @@ export async function getFFmpeg(
       ffmpeg.on("log", ({ message }) => onLog(message));
     }
     await ffmpeg.load({
+      // Unbundled worker copied into public/ by scripts/copy-ffmpeg-worker.mjs.
+      classWorkerURL: new URL("/ffmpeg/worker.js", window.location.origin).href,
       coreURL: await toBlobURL(`${CLIP_ENGINE_CDN}/ffmpeg-core.js`, "text/javascript"),
       wasmURL: await toBlobURL(`${CLIP_ENGINE_CDN}/ffmpeg-core.wasm`, "application/wasm"),
     });
@@ -36,6 +38,9 @@ export async function getFFmpeg(
   } catch (err) {
     loadPromise = null;
     ffmpegSingleton = null;
-    throw err;
+    // The ffmpeg worker rejects with plain strings, not Errors.
+    throw err instanceof Error
+      ? err
+      : new Error(`Could not load clip engine: ${String(err)}`);
   }
 }

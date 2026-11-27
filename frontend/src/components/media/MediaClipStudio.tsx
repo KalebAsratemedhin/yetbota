@@ -68,6 +68,7 @@ function MediaClipStudioSession({
   const titleId = useId();
   const previewRef = useRef<ClipPreviewHandle>(null);
   const src = useMemo(() => URL.createObjectURL(file), [file]);
+  const liveSrcRef = useRef<string | null>(null);
   const [durationSec, setDurationSec] = useState(0);
   const [range, setRange] = useState<ClipRange>(() =>
     initialClipRange(maxDurationSec, maxDurationSec)
@@ -81,8 +82,17 @@ function MediaClipStudioSession({
   const [error, setError] = useState<string | null>(null);
   const [playHint, setPlayHint] = useState<string | null>(null);
 
+  // Revoke after a tick, and only if no effect re-claimed the URL. StrictMode's
+  // dev-only unmount/re-mount would otherwise revoke the memoized URL and leave
+  // <video> with "no supported sources".
   useEffect(() => {
-    return () => URL.revokeObjectURL(src);
+    liveSrcRef.current = src;
+    return () => {
+      liveSrcRef.current = null;
+      setTimeout(() => {
+        if (liveSrcRef.current !== src) URL.revokeObjectURL(src);
+      }, 0);
+    };
   }, [src]);
 
   useEffect(() => {
@@ -162,7 +172,11 @@ function MediaClipStudioSession({
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       const message =
-        err instanceof Error ? err.message : "Could not create clip";
+        err instanceof Error
+          ? err.message
+          : typeof err === "string" && err
+            ? err
+            : "Could not create clip";
       setError(message);
     } finally {
       setEncoding(false);

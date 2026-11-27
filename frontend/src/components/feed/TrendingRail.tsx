@@ -13,11 +13,13 @@ import {
 import {
   useLazyListTrendingPostsQuery,
   useListTrendingCreatorsQuery,
+  useListTopPostsQuery,
   useListTrendingPostsQuery,
 } from "@/lib/api/contentApi";
 import {
   useGetUserProfileQuery,
   useListFollowersQuery,
+  useListReputationLeadersQuery,
 } from "@/lib/api/socialApi";
 import UserAvatar from "@/components/shared/UserAvatar";
 import type { Post } from "@/lib/content/types";
@@ -457,10 +459,16 @@ const railScrollClass =
 export default function TrendingRail({
   className,
   top,
+  fallbackToTop = false,
 }: {
   className?: string;
   /** Optional control rendered above trending sections (e.g. explore tabs). */
   top?: ReactNode;
+  /**
+   * When trending is empty, show all-time top creators (reputation leaders)
+   * and top places (engagement ranking), as on the about page.
+   */
+  fallbackToTop?: boolean;
 }) {
   const [creatorsOpen, setCreatorsOpen] = useState(false);
   const [postsOpen, setPostsOpen] = useState(false);
@@ -468,12 +476,35 @@ export default function TrendingRail({
   const creatorsQ = useListTrendingCreatorsQuery({ limit: CREATORS_PEEK });
   const postsQ = useListTrendingPostsQuery({ limit: RAIL_LIMIT });
 
-  const creatorsAll = creatorsQ.data?.creators ?? [];
-  const creators = creatorsAll.slice(0, RAIL_LIMIT);
-  const posts = postsQ.data?.posts ?? [];
+  const trendingCreators = creatorsQ.data?.creators ?? [];
+  const trendingPosts = postsQ.data?.posts ?? [];
 
-  const showMoreCreators = creatorsAll.length > RAIL_LIMIT;
-  const showMorePosts = Boolean(postsQ.data?.next_cursor);
+  const useTopCreators =
+    fallbackToTop && creatorsQ.isSuccess && trendingCreators.length === 0;
+  const useTopPosts =
+    fallbackToTop && postsQ.isSuccess && trendingPosts.length === 0;
+
+  const topCreatorsQ = useListReputationLeadersQuery(
+    { limit: RAIL_LIMIT },
+    { skip: !useTopCreators }
+  );
+  const topPostsQ = useListTopPostsQuery(
+    { limit: RAIL_LIMIT },
+    { skip: !useTopPosts }
+  );
+
+  const activeCreatorsQ = useTopCreators ? topCreatorsQ : creatorsQ;
+  const activePostsQ = useTopPosts ? topPostsQ : postsQ;
+
+  const creatorIds = useTopCreators
+    ? (topCreatorsQ.data?.users ?? []).map((u) => u.user_id)
+    : trendingCreators.map((c) => c.user_id);
+  const creators = creatorIds.slice(0, RAIL_LIMIT);
+  const posts = useTopPosts ? (topPostsQ.data?.posts ?? []) : trendingPosts;
+
+  // The More modals list trending only, so hide More while showing top lists.
+  const showMoreCreators = !useTopCreators && trendingCreators.length > RAIL_LIMIT;
+  const showMorePosts = !useTopPosts && Boolean(postsQ.data?.next_cursor);
 
   return (
     <>
@@ -487,25 +518,27 @@ export default function TrendingRail({
         {top ? <div className="shrink-0">{top}</div> : null}
 
         <section>
-          <SectionHeading icon={Users}>Trending creators</SectionHeading>
-          {creatorsQ.isError ? (
+          <SectionHeading icon={Users}>
+            {useTopCreators ? "Top creators" : "Trending creators"}
+          </SectionHeading>
+          {activeCreatorsQ.isError ? (
             <button
               type="button"
-              onClick={() => void creatorsQ.refetch()}
+              onClick={() => void activeCreatorsQ.refetch()}
               className="py-1 text-[12px] font-semibold text-brand hover:opacity-80"
             >
               Retry
             </button>
-          ) : creatorsQ.isLoading ? (
+          ) : activeCreatorsQ.isLoading ? (
             <CreatorsSkeleton />
           ) : creators.length === 0 ? (
             <TrendingEmpty />
           ) : (
             <>
               <ul className="space-y-0.5">
-                {creators.map((c) => (
-                  <li key={c.user_id}>
-                    <TrendingCreatorRow userId={c.user_id} />
+                {creators.map((id) => (
+                  <li key={id}>
+                    <TrendingCreatorRow userId={id} />
                   </li>
                 ))}
               </ul>
@@ -517,16 +550,18 @@ export default function TrendingRail({
         </section>
 
         <section>
-          <SectionHeading icon={Flame}>Trending places</SectionHeading>
-          {postsQ.isError ? (
+          <SectionHeading icon={Flame}>
+            {useTopPosts ? "Top places" : "Trending places"}
+          </SectionHeading>
+          {activePostsQ.isError ? (
             <button
               type="button"
-              onClick={() => void postsQ.refetch()}
+              onClick={() => void activePostsQ.refetch()}
               className="py-1 text-[12px] font-semibold text-brand hover:opacity-80"
             >
               Retry
             </button>
-          ) : postsQ.isLoading ? (
+          ) : activePostsQ.isLoading ? (
             <PostsSkeleton />
           ) : posts.length === 0 ? (
             <TrendingEmpty />

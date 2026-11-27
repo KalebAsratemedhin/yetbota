@@ -34,6 +34,7 @@ export default function ExploreHome() {
 
   return (
     <FeedShell
+      railFallbackToTop
       railTop={
         <ExploreTabs tab={tab} onTabChange={onTabChange} variant="rail" />
       }

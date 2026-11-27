@@ -28,6 +28,24 @@ Exposes **RAG chat** over the typed `content_embedding` index.
 | `answer.created` | `answer_id`, `question_id` | `content_embedding` (`kind=answer`, text=`Q:`+`A:`) |
 | `answer.updated` | `answer_id`, `question_id` | Same as create (re-embed) |
 
+### Failures, retries, backfill
+
+- Malformed payloads are logged (`invalid_content_event*`) and dropped.
+- Any other failure is retried via `ai.content.ingest.retry` (30 s delay queue),
+  up to 8 attempts (`ingest_failed_will_retry`), then parked in
+  `ai.content.ingest.dead` (`ingest_dead_lettered`).
+- Trace one item by id: content-service logs `event_published`, this service logs
+  `event_received` → `ingest_post_ok`.
+
+Re-ingest existing content (idempotent; one embedding call per item), using
+`DATABASE_URL` / `RABBITMQ_URL` from the environment:
+
+```bash
+python -m app.scripts.backfill --since 2026-11-01 --dry-run   # count only
+python -m app.scripts.backfill --since 2026-11-01 --kinds all  # posts,comments,questions,answers
+python -m app.scripts.backfill --replay-dead                   # re-queue dead letters
+```
+
 ## Local setup
 
 ```bash

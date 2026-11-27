@@ -1,4 +1,13 @@
-"""RabbitMQ consumer for content *.created → typed ingest."""
+"""RabbitMQ consumer for content *.created → typed ingest.
+
+Failure handling:
+- Malformed payloads (bad JSON, missing/invalid ids) are logged and dropped.
+- Any other failure (DB down, embedding API error, …) is retried: the message
+  is re-published to a delay queue whose TTL dead-letters it back onto the main
+  queue, so retries never block other messages.
+- After MAX_ATTEMPTS the message is parked in a dead-letter queue for manual
+  inspection / replay instead of looping forever.
+"""
 
 from __future__ import annotations
 
@@ -7,16 +16,24 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 import aio_pika
-from aio_pika.abc import AbstractIncomingMessage
+from aio_pika.abc import AbstractExchange, AbstractIncomingMessage
 
 from app.config import Settings
+from app.services.ingest import InvalidEventError
 
 logger = logging.getLogger(__name__)
 
 EXCHANGE_EVENTS = "yetbota.events"
 QUEUE_CONTENT_INGEST = "ai.content.ingest"
+QUEUE_CONTENT_RETRY = "ai.content.ingest.retry"
+QUEUE_CONTENT_DEAD = "ai.content.ingest.dead"
+
+RETRY_DELAY_MS = 30_000
+MAX_ATTEMPTS = 8  # ~4 minutes of retries at RETRY_DELAY_MS
+ATTEMPT_HEADER = "x-attempt"
 
 ROUTING_KEYS = (
     "post.created",
@@ -31,28 +48,100 @@ ROUTING_KEYS = (
 EventHandler = Callable[[str, dict[str, Any]], Awaitable[bool]]
 
 
+def safe_amqp_host(url: str) -> str:
+    """Host:port only, so credentials never reach logs."""
+    try:
+        parts = urlsplit(url)
+        return parts.hostname + (f":{parts.port}" if parts.port else "") if parts.hostname else "?"
+    except ValueError:
+        return "?"
+
+
+def _attempt(message: AbstractIncomingMessage) -> int:
+    raw = (message.headers or {}).get(ATTEMPT_HEADER, 1)
+    try:
+        return max(1, int(raw))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 1
+
+
+async def _reroute(
+    default_exchange: AbstractExchange,
+    message: AbstractIncomingMessage,
+    queue: str,
+    attempt: int,
+    error: str,
+) -> None:
+    headers = dict(message.headers or {})
+    headers[ATTEMPT_HEADER] = attempt
+    headers["x-last-error"] = error[:500]
+    await default_exchange.publish(
+        aio_pika.Message(
+            body=message.body,
+            content_type=message.content_type,
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+            headers=headers,
+        ),
+        routing_key=queue,
+    )
+
+
 async def _on_message(
     message: AbstractIncomingMessage,
     handle: EventHandler,
+    default_exchange: AbstractExchange,
 ) -> None:
-    async with message.process(requeue=True):
+    attempt = _attempt(message)
+    try:
+        payload = json.loads(message.body.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise InvalidEventError("payload is not an object")
+    except (UnicodeDecodeError, json.JSONDecodeError, InvalidEventError):
+        logger.exception("invalid_content_event_payload body=%r", message.body[:500])
+        await message.ack()
+        return
+
+    event = str(payload.get("event") or "")
+    logger.info(
+        "event_received event=%s attempt=%s payload=%s", event, attempt, payload
+    )
+    if event not in ROUTING_KEYS:
+        logger.warning("ignored_event type=%s", event)
+        await message.ack()
+        return
+
+    try:
+        await handle(event, payload)
+    except InvalidEventError:
+        logger.exception("invalid_content_event event=%s payload=%s", event, payload)
+        await message.ack()
+        return
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
         try:
-            payload = json.loads(message.body.decode("utf-8"))
-        except json.JSONDecodeError:
-            logger.exception("invalid_content_event_payload")
-            return
-        event = str(payload.get("event") or "")
-        if event not in ROUTING_KEYS:
-            logger.warning("ignored_event type=%s", event)
-            return
-        try:
-            await handle(event, payload)
-        except (KeyError, TypeError, ValueError):
-            logger.exception("invalid_content_event event=%s payload=%s", event, payload)
-            return
+            if attempt >= MAX_ATTEMPTS:
+                logger.exception(
+                    "ingest_dead_lettered event=%s attempt=%s payload=%s",
+                    event, attempt, payload,
+                )
+                await _reroute(default_exchange, message, QUEUE_CONTENT_DEAD, attempt, error)
+            else:
+                logger.exception(
+                    "ingest_failed_will_retry event=%s attempt=%s/%s retry_in_s=%s payload=%s",
+                    event, attempt, MAX_ATTEMPTS, RETRY_DELAY_MS // 1000, payload,
+                )
+                await _reroute(
+                    default_exchange, message, QUEUE_CONTENT_RETRY, attempt + 1, error
+                )
         except Exception:
-            logger.exception("ingest_failed event=%s", event)
-            raise
+            # Could not hand off: put it back on the queue rather than lose it.
+            logger.exception("ingest_retry_handoff_failed event=%s", event)
+            await message.nack(requeue=True)
+            return
+        await message.ack()
+        return
+
+    await message.ack()
 
 
 async def run_consumer(
@@ -71,14 +160,26 @@ async def run_consumer(
         queue = await channel.declare_queue(QUEUE_CONTENT_INGEST, durable=True)
         for key in ROUTING_KEYS:
             await queue.bind(exchange, routing_key=key)
+        # Delay queue: no consumers; expired messages dead-letter back to the main queue.
+        await channel.declare_queue(
+            QUEUE_CONTENT_RETRY,
+            durable=True,
+            arguments={
+                "x-message-ttl": RETRY_DELAY_MS,
+                "x-dead-letter-exchange": "",
+                "x-dead-letter-routing-key": QUEUE_CONTENT_INGEST,
+            },
+        )
+        await channel.declare_queue(QUEUE_CONTENT_DEAD, durable=True)
         logger.info(
-            "rabbitmq_consumer_ready queue=%s routing_keys=%s",
+            "rabbitmq_consumer_ready host=%s queue=%s routing_keys=%s",
+            safe_amqp_host(settings.rabbitmq_url),
             QUEUE_CONTENT_INGEST,
             ",".join(ROUTING_KEYS),
         )
 
         async def handler(message: AbstractIncomingMessage) -> None:
-            await _on_message(message, handle)
+            await _on_message(message, handle, channel.default_exchange)
 
         await queue.consume(handler)
         await stop.wait()

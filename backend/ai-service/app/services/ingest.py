@@ -13,6 +13,17 @@ from app.domain.post_doc import PostDocument
 logger = logging.getLogger(__name__)
 
 
+class InvalidEventError(ValueError):
+    """The event payload itself is malformed; retrying cannot fix it."""
+
+
+def _event_id(payload: dict, key: str) -> UUID:
+    try:
+        return UUID(str(payload[key]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise InvalidEventError(f"missing or invalid {key}") from exc
+
+
 class PlaceAttachHook(Protocol):
     async def after_post_ingest(
         self, post: PostDocument, embedding: list[float]
@@ -40,19 +51,19 @@ class IngestService:
     async def handle_event(self, event: str, payload: dict) -> bool:
         """Dispatch thin domain events to the right ingest path."""
         if event == "post.created":
-            return await self.ingest_post(UUID(str(payload["post_id"])))
+            return await self.ingest_post(_event_id(payload, "post_id"))
         if event == "post.updated":
-            return await self.ingest_post(UUID(str(payload["post_id"])))
+            return await self.ingest_post(_event_id(payload, "post_id"))
         if event == "comment.created":
-            return await self.ingest_comment(UUID(str(payload["comment_id"])))
+            return await self.ingest_comment(_event_id(payload, "comment_id"))
         if event == "question.created":
-            return await self.ingest_question(UUID(str(payload["question_id"])))
+            return await self.ingest_question(_event_id(payload, "question_id"))
         if event == "question.updated":
-            return await self.ingest_question(UUID(str(payload["question_id"])))
+            return await self.ingest_question(_event_id(payload, "question_id"))
         if event == "answer.created":
-            return await self.ingest_answer(UUID(str(payload["answer_id"])))
+            return await self.ingest_answer(_event_id(payload, "answer_id"))
         if event == "answer.updated":
-            return await self.ingest_answer(UUID(str(payload["answer_id"])))
+            return await self.ingest_answer(_event_id(payload, "answer_id"))
         logger.warning("ignored_event type=%s", event)
         return False
 

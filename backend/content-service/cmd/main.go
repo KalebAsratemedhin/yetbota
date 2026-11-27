@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -94,14 +95,19 @@ func main() {
 	idClient := identity.NewClient(cfg.Identity.BaseURL)
 	repClient := identity.NewReputationClient(cfg.Identity.BaseURL, cfg.Identity.ServiceToken)
 
+	// pub stays nil only when RABBITMQ_URL is unset; a failed first connect
+	// is retried on each publish.
 	var pub *rabbitmq.Publisher
-	pub, err = rabbitmq.ConnectPublisher(cfg.RabbitMQ.URL)
-	if err != nil {
-		log.Warn("rabbitmq_unavailable", "err", err.Error())
-		pub = nil
+	if cfg.RabbitMQ.URL == "" {
+		log.Warn("rabbitmq_unconfigured", "detail", "RABBITMQ_URL empty; content events will not be published")
 	} else {
+		pub, err = rabbitmq.NewPublisher(cfg.RabbitMQ.URL)
+		if err != nil {
+			log.Warn("rabbitmq_unavailable_will_retry", "url_host", rabbitHost(cfg.RabbitMQ.URL), "err", err.Error())
+		} else {
+			log.Info("rabbitmq_connected", "url_host", rabbitHost(cfg.RabbitMQ.URL))
+		}
 		defer func() { _ = pub.Close() }()
-		log.Info("rabbitmq_connected", "url_host", cfg.RabbitMQ.URL)
 	}
 
 	postStore := postrepo.New(pool)
@@ -113,13 +119,13 @@ func main() {
 		repClient,
 		pub,
 		postuc.FeedConfig{
-			Gravity:          cfg.Feed.Gravity,
-			CommentWeight:    cfg.Feed.CommentWeight,
-			ShareWeight:      cfg.Feed.ShareWeight,
-			BookmarkWeight:   cfg.Feed.BookmarkWeight,
-			FollowBoost:      cfg.Feed.FollowBoost,
-			GeoD0Km:          cfg.Feed.GeoD0Km,
-			NearbyRadiusKm:   cfg.Feed.NearbyRadiusKm,
+			Gravity:                 cfg.Feed.Gravity,
+			CommentWeight:           cfg.Feed.CommentWeight,
+			ShareWeight:             cfg.Feed.ShareWeight,
+			BookmarkWeight:          cfg.Feed.BookmarkWeight,
+			FollowBoost:             cfg.Feed.FollowBoost,
+			GeoD0Km:                 cfg.Feed.GeoD0Km,
+			NearbyRadiusKm:          cfg.Feed.NearbyRadiusKm,
 			CandidateLimit:          cfg.Feed.CandidateLimit,
 			LookbackDays:            cfg.Feed.LookbackDays,
 			SuggestedCandidateLimit: cfg.Feed.SuggestedCandidateLimit,
@@ -215,4 +221,13 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("shutdown_complete")
+}
+
+// rabbitHost returns only the host of an AMQP URL, so credentials never reach logs.
+func rabbitHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "unparseable"
+	}
+	return u.Host
 }

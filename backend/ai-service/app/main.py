@@ -11,7 +11,7 @@ from app.adapters.embeddings.factory import build_embedding_provider
 from app.adapters.llm.factory import build_chat_llm
 from app.adapters.postgres.content import PostgresContentReader
 from app.adapters.postgres.session import create_engine, create_session_factory
-from app.adapters.rabbitmq.consumer import run_consumer
+from app.adapters.rabbitmq.consumer import run_consumer, safe_amqp_host
 from app.adapters.surreal.client import SurrealConfig
 from app.adapters.surreal.store import SurrealPostEmbeddingStore
 from app.api.routes import chat, health
@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
     )
     logger.info(
         "ai_service_started rabbitmq=%s embed_provider=%s embed_model=%s dim=%s chat_provider=%s chat_llm=%s chat_configured=%s content=%s",
-        settings.rabbitmq_url,
+        safe_amqp_host(settings.rabbitmq_url),
         settings.embedding_provider,
         embedder.model_name,
         settings.embedding_dimensions,

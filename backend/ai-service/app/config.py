@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     chat_min_score: float = 0.22
     chat_soft_min_score: float = 0.12
 
+    # Chat access: tokens are verified with identity-service.
+    identity_base_url: str = "http://localhost:8081"
+    chat_visitor_messages: int = 3  # free messages before sign-in is required
+    chat_ip_messages_per_day: int = 30  # all public visitors on one IP
+    chat_user_messages: int = 20
+    chat_user_window_sec: int = 600
+
     # Place directory (content-service internal APIs)
     content_base_url: str = "http://localhost:8082"
     internal_service_token: str = "dev-internal-token"

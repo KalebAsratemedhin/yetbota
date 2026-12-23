@@ -7,7 +7,8 @@ import { toast } from "sonner";
 import { useChatMutation } from "@/lib/api/aiApi";
 import { chatSourceHref, chatSourceLabel } from "@/lib/ai/helpers";
 import type { ChatSource, ChatTurn } from "@/lib/ai/types";
-import { getApiErrorMessage } from "@/lib/auth/errors";
+import { getApiErrorMessage, getApiErrorPayload } from "@/lib/auth/errors";
+import { useAppSelector } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 type UiMessage = {
@@ -90,6 +91,10 @@ export default function ChatPanel() {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [input, setInput] = useState("");
   const [chat, { isLoading }] = useChatMutation();
+  const signedIn = useAppSelector((s) => Boolean(s.auth.accessToken));
+  // Public visitors only; null until the server reports it.
+  const [freeLeft, setFreeLeft] = useState<number | null>(null);
+  const mustSignIn = !signedIn && freeLeft === 0;
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -99,7 +104,7 @@ export default function ChatPanel() {
 
   async function send(raw: string) {
     const message = raw.trim().slice(0, 4000);
-    if (!message || isLoading) return;
+    if (!message || isLoading || mustSignIn) return;
 
     const userMsg: UiMessage = { id: newId(), role: "user", content: message };
     const prior = messages;
@@ -112,6 +117,7 @@ export default function ChatPanel() {
 
     try {
       const res = await chat({ message, history }).unwrap();
+      setFreeLeft(res.free_messages_left ?? null);
       setMessages((prev) => [
         ...prev,
         {
@@ -125,6 +131,10 @@ export default function ChatPanel() {
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
       setInput(message);
+      if (getApiErrorPayload(err)?.code === "LOGIN_REQUIRED") {
+        setFreeLeft(0);
+        return;
+      }
       toast.error("Assistant unavailable", {
         description: getChatErrorMessage(err),
       });
@@ -225,6 +235,30 @@ export default function ChatPanel() {
         <div ref={bottomRef} />
       </div>
 
+      {mustSignIn ? (
+        <div className="shrink-0 border-t border-border-subtle bg-bg py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center">
+          <p className="text-sm font-semibold text-fg">
+            You&apos;ve used your free messages
+          </p>
+          <p className="mt-1 text-sm text-fg-muted">
+            Sign in to keep chatting with the assistant.
+          </p>
+          <div className="mt-4 flex justify-center gap-3">
+            <Link
+              href="/signin?next=/assistant"
+              className="inline-flex h-10 items-center rounded-xl bg-brand px-5 text-sm font-bold text-black transition-colors hover:bg-brand-dark"
+            >
+              Sign in
+            </Link>
+            <Link
+              href="/signup"
+              className="inline-flex h-10 items-center rounded-xl border border-border-subtle px-5 text-sm font-semibold text-fg transition-colors hover:border-brand/40"
+            >
+              Create account
+            </Link>
+          </div>
+        </div>
+      ) : (
       <form
         onSubmit={onSubmit}
         className="shrink-0 border-t border-border-subtle bg-bg py-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
@@ -253,9 +287,12 @@ export default function ChatPanel() {
           </button>
         </div>
         <p className="mt-2 text-center text-[11px] text-fg-faint">
-          Enter to send · Shift+Enter for a new line
+          {!signedIn && freeLeft !== null
+            ? `${freeLeft} free ${freeLeft === 1 ? "message" : "messages"} left · Sign in for more`
+            : "Enter to send · Shift+Enter for a new line"}
         </p>
       </form>
+      )}
     </div>
   );
 }

@@ -10,7 +10,9 @@ from sqlalchemy import text
 from app.adapters.content.places import ContentPlacesClient
 from app.adapters.embeddings.factory import build_embedding_provider
 from app.adapters.falkor.graph import FalkorSimilarGraph
+from app.adapters.identity.introspect import IdentityClient
 from app.adapters.llm.factory import build_chat_llm
+from app.adapters.postgres.chat_usage import PostgresChatUsage
 from app.adapters.postgres.content import PostgresContentReader
 from app.adapters.postgres.keyword_search import PostgresKeywordSearch
 from app.adapters.postgres.session import create_engine, create_session_factory
@@ -19,6 +21,7 @@ from app.adapters.weaviate.index import WeaviateConfig, WeaviateContentIndex
 from app.api.routes import chat, health
 from app.config import get_settings
 from app.services.chat import ChatService
+from app.services.chat_quota import ChatQuota
 from app.services.ingest import IngestService
 from app.services.place_attach import PlaceAttachService
 from app.services.similar_sync import SimilarGraphSync
@@ -76,6 +79,18 @@ async def lifespan(app: FastAPI):
         fallback=PostgresKeywordSearch(sessions),
     )
 
+    usage = PostgresChatUsage(sessions)
+    app.state.identity = IdentityClient(settings.identity_base_url)
+    app.state.service_token = settings.internal_service_token.strip()
+    app.state.chat_quota = ChatQuota(
+        usage,
+        hash_key=settings.internal_service_token,
+        visitor_messages=settings.chat_visitor_messages,
+        ip_messages_per_day=settings.chat_ip_messages_per_day,
+        user_messages=settings.chat_user_messages,
+        user_window_s=settings.chat_user_window_sec,
+    )
+
     async def check_postgres() -> None:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
@@ -88,6 +103,7 @@ async def lifespan(app: FastAPI):
 
     stop = asyncio.Event()
     tasks = [
+        asyncio.create_task(usage.purge_expired(), name="chat-usage-purge"),
         asyncio.create_task(index.run(stop, graph_sync.nudge), name="weaviate-connection"),
         asyncio.create_task(graph_sync.run(stop), name="similar-graph-sync"),
         asyncio.create_task(

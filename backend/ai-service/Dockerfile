@@ -22,4 +22,4 @@ EXPOSE 8080
 ENV HTTP_HOST=0.0.0.0
 ENV HTTP_PORT=8080
 # Render sets PORT; fall back to 8080 locally / on GHCR smoke runs.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

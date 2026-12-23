@@ -36,6 +36,12 @@ paths:
         configured chat LLM (default Gemini 2.5 Flash; switch via
         `CHAT_LLM_PROVIDER`) using that context. Returns the reply plus source
         snippets.
+
+        Signed-in callers send `Authorization: Bearer` (20 messages per 10 minutes).
+        Public visitors are accepted only through the website, which sends
+        `X-Service-Token`, `X-Visitor-Id` (UUID) and `X-Client-IP`: 3 free messages
+        per visitor and 30 per IP per day. Limits are configurable; failed replies
+        do not count.
       operationId: chat
       requestBody:
         required: true
@@ -52,6 +58,12 @@ paths:
                 $ref: "#/components/schemas/ChatResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Invalid token, or a public call that did not come through the website
+        "403":
+          description: "`LOGIN_REQUIRED`: free messages used up"
+        "429":
+          description: "`RATE_LIMITED`: signed-in limit reached; see `Retry-After`"
         "502":
           description: Upstream LLM failure
         "503":
@@ -110,6 +122,10 @@ components:
           type: string
         model:
           type: string
+        free_messages_left:
+          type: integer
+          nullable: true
+          description: Public visitors only; null when signed in
         sources:
           type: array
           items:

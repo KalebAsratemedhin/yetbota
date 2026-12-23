@@ -69,6 +69,7 @@ cd ai-service
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+alembic upgrade head
 uvicorn app.main:app --reload --port 8083
 ```
 
@@ -81,13 +82,19 @@ instead: `CHAT_LLM_PROVIDER=openai` and `OPENAI_API_KEY`.
 
 ```bash
 curl -s http://localhost:8083/chat \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"message":"Where should I eat injera?"}'
 ```
 
 Flow: embed message → cosine search in Weaviate (Postgres full-text search if it is down) → LLM (Gemini by
 default) with retrieved snippets → `{ reply, model, sources }`. Optional `history`
-(up to 20 user/assistant turns) is forwarded to the LLM. Auth is deferred for this
-slice.
+(up to 20 user/assistant turns) is forwarded to the LLM.
+
+Access (`app/services/chat_quota.py`): bearer tokens are verified with
+identity-service (`IDENTITY_BASE_URL`), 20 messages per 10 minutes. Requests without
+one must come from the website (`X-Service-Token`), 3 messages per visitor and 30 per
+IP per day. Counts are in Postgres `chat_usage` (`alembic upgrade head`; the Docker
+image and `make ai` run it on start).
 
 OpenAPI: `api/openapi.yaml` · Swagger: `http://localhost:8083/docs`

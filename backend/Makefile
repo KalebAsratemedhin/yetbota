@@ -63,10 +63,10 @@ content-once:
 	cd $(CONTENT_DIR) && go run ./cmd/
 
 ai: ai-check
-	cd $(AI_DIR) && .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8083
+	cd $(AI_DIR) && .venv/bin/alembic upgrade head && .venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port 8083
 
 ai-once: ai-check
-	cd $(AI_DIR) && .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8083
+	cd $(AI_DIR) && .venv/bin/alembic upgrade head && .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8083
 
 # One entry point for all HTTP services (hot reload).
 run: tools-check ai-check

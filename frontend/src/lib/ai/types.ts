@@ -26,4 +26,6 @@ export type ChatResponse = {
   reply: string;
   model: string;
   sources: ChatSource[];
+  /** Free messages left for a public visitor; null when signed in. */
+  free_messages_left?: number | null;
 };

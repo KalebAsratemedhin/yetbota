@@ -43,6 +43,8 @@ export function getApiErrorMessage(error: unknown, fallback = "Something went wr
         return "That username is already taken.";
       case "UNAUTHORIZED":
         return "Please sign in and try again.";
+      case "LOGIN_REQUIRED":
+        return "You've used your free messages. Sign in to keep chatting.";
       case "NOT_FOUND":
         return "We couldn't find that. It may have been removed.";
       case "VALIDATION_FAILED":

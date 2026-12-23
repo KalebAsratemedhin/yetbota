@@ -1,5 +1,5 @@
-import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import type { AuthState } from "@/lib/auth/authSlice";
+import { createApi } from "@reduxjs/toolkit/query/react";
+import { createReauthBaseQuery } from "@/lib/api/createReauthBaseQuery";
 import type { ChatRequest, ChatResponse } from "@/lib/ai/types";
 
 /**
@@ -8,18 +8,10 @@ import type { ChatRequest, ChatResponse } from "@/lib/ai/types";
  */
 export const AI_API_BASE = "/api/ai";
 
-type AuthRoot = { auth: AuthState };
-
 export const aiApi = createApi({
   reducerPath: "aiApi",
-  baseQuery: fetchBaseQuery({
-    baseUrl: AI_API_BASE,
-    prepareHeaders: (headers, { getState }) => {
-      const token = (getState() as AuthRoot).auth.accessToken;
-      if (token) headers.set("Authorization", `Bearer ${token}`);
-      return headers;
-    },
-  }),
+  // AI service verifies tokens, so expired ones must be refreshed here too.
+  baseQuery: createReauthBaseQuery(AI_API_BASE),
   endpoints: (build) => ({
     chat: build.mutation<ChatResponse, ChatRequest>({
       query: (body) => ({

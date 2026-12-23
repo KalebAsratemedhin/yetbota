@@ -197,7 +197,7 @@ On attach (and when membership/entries change), AI refreshes the Place **summary
 
 **Chat**
 
-`POST /chat` embeds the user message, retrieves the nearest content chunks from Weaviate, and asks the chat LLM (default Gemini) for a grounded reply plus sources. Optional short history is supported; auth on chat is deferred in the current slice.
+`POST /chat` embeds the user message, retrieves the nearest content chunks from Weaviate, and asks the chat LLM (default Gemini) for a grounded reply plus sources. Optional short history is supported; public visitors get 3 free messages (30 per IP per day) before they must sign in, and signed-in users get 20 per 10 minutes. ai-service enforces this, so the frontend host needs the same `INTERNAL_SERVICE_TOKEN` as ai-service.
 
 ---
 

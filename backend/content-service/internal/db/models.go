@@ -32,6 +32,12 @@ type CommentReaction struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type Follow struct {
+	FollowerID pgtype.UUID        `json:"follower_id"`
+	FolloweeID pgtype.UUID        `json:"followee_id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
 type Hashtag struct {
 	ID        pgtype.UUID        `json:"id"`
 	Tag       string             `json:"tag"`

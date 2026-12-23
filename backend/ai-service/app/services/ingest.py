@@ -1,13 +1,14 @@
-"""Content ingest: Postgres → embed → Surreal (post similar + typed content index)."""
+"""Content ingest: Postgres → embed → vector index (similar edges follow in similar_sync)."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Protocol
 from uuid import UUID
 
 from app.domain.content_doc import ContentDocument
-from app.domain.ports import ContentReader, EmbeddingProvider, PostEmbeddingStore
+from app.domain.ports import ContentReader, EmbeddingProvider, VectorIndex
 from app.domain.post_doc import PostDocument
 
 logger = logging.getLogger(__name__)
@@ -35,25 +36,24 @@ class IngestService:
         self,
         reader: ContentReader,
         embedder: EmbeddingProvider,
-        store: PostEmbeddingStore,
+        index: VectorIndex,
         *,
-        similarity_top_k: int = 10,
-        similarity_min_score: float = 0.55,
+        on_post_indexed: Callable[[], None] | None = None,
         place_attach: PlaceAttachHook | None = None,
     ) -> None:
         self._reader = reader
         self._embedder = embedder
-        self._store = store
-        self._top_k = similarity_top_k
-        self._min_score = similarity_min_score
+        self._index = index
+        self._on_post_indexed = on_post_indexed
         self._place_attach = place_attach
 
     async def handle_event(self, event: str, payload: dict) -> bool:
         """Dispatch thin domain events to the right ingest path."""
-        if event == "post.created":
-            return await self.ingest_post(_event_id(payload, "post_id"))
-        if event == "post.updated":
-            return await self.ingest_post(_event_id(payload, "post_id"))
+        if event in ("post.created", "post.updated"):
+            return await self.ingest_post(
+                _event_id(payload, "post_id"),
+                attach_place=not payload.get("index_only"),
+            )
         if event == "comment.created":
             return await self.ingest_comment(_event_id(payload, "comment_id"))
         if event == "question.created":
@@ -67,7 +67,9 @@ class IngestService:
         logger.warning("ignored_event type=%s", event)
         return False
 
-    async def ingest_post(self, post_id: UUID) -> bool:
+    async def ingest_post(self, post_id: UUID, *, attach_place: bool = True) -> bool:
+        # Check first: a retry during an outage should not pay for an embedding.
+        self._index.require_available()
         post = await self._reader.get_post(post_id)
         if post is None:
             logger.warning("ingest_post_not_found post_id=%s", post_id)
@@ -77,28 +79,17 @@ class IngestService:
             logger.warning("ingest_post_empty_text post_id=%s", post_id)
             return False
         embedding = await self._embedder.embed(text, task="document")
-        await self._store.upsert_embedding(
-            post, text, embedding, self._embedder.model_name
-        )
-        hits = await self._store.find_similar(
-            embedding,
-            post.id,
-            top_k=self._top_k,
-            min_score=self._min_score,
-        )
-        await self._store.replace_similar_edges(post.id, hits)
         content = await self._reader.content_for_post(post_id)
-        if content is not None and content.text.strip():
-            await self._store.upsert_content(
-                content, embedding, self._embedder.model_name
-            )
+        if content is None:
+            logger.warning("ingest_post_not_found post_id=%s", post_id)
+            return False
+        await self._index.upsert(content, embedding, self._embedder.model_name)
+        if self._on_post_indexed is not None:
+            self._on_post_indexed()
         logger.info(
-            "ingest_post_ok post_id=%s model=%s similar=%s",
-            post_id,
-            self._embedder.model_name,
-            len(hits),
+            "ingest_post_ok post_id=%s model=%s", post_id, self._embedder.model_name
         )
-        if self._place_attach is not None:
+        if attach_place and self._place_attach is not None:
             await self._place_attach.after_post_ingest(post, embedding)
         return True
 
@@ -136,8 +127,9 @@ class IngestService:
         if not doc.text.strip():
             logger.warning("ingest_%s_empty_text id=%s", label, entity_id)
             return False
+        self._index.require_available()
         embedding = await self._embedder.embed(doc.text, task="document")
-        await self._store.upsert_content(doc, embedding, self._embedder.model_name)
+        await self._index.upsert(doc, embedding, self._embedder.model_name)
         logger.info(
             "ingest_%s_ok id=%s model=%s",
             label,

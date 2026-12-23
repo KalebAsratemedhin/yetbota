@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 
 from app.domain.chat import ContentHit
+from app.domain.ports import DependencyUnavailable
 from app.services.chat import SYSTEM_PROMPT, ChatService, _format_context
 
 
@@ -18,6 +19,9 @@ class FakeSearcher:
     def __init__(self, hits: list[ContentHit] | None = None) -> None:
         self.hits = hits or []
         self.last_min_score: float | None = None
+
+    def require_available(self) -> None:
+        pass
 
     async def search_content(self, embedding, *, top_k, min_score):
         self.last_min_score = min_score
@@ -147,3 +151,25 @@ def test_format_context_omits_ids():
 def test_system_prompt_forbids_ids():
     assert "UUID" in SYSTEM_PROMPT or "uuid" in SYSTEM_PROMPT.lower()
     assert "Never mention internal IDs" in SYSTEM_PROMPT
+
+
+class DownSearcher(FakeSearcher):
+    """Looks connected, then fails mid-request."""
+
+    async def search_content(self, embedding, *, top_k, min_score):
+        raise DependencyUnavailable("down")
+
+
+class FakeKeywordSearch:
+    async def search_text(self, query, *, top_k):
+        # ts_rank scores are far below the cosine thresholds and must still be kept.
+        return [ContentHit(kind="post", entity_id=uuid4(), score=0.06, text="Great injera")]
+
+
+@pytest.mark.asyncio
+async def test_chat_uses_keyword_search_when_index_is_down():
+    llm = FakeLLM()
+    svc = ChatService(FakeEmbedder(), DownSearcher(), llm, fallback=FakeKeywordSearch())
+    out = await svc.chat("injera?")
+    assert len(out["sources"]) == 1
+    assert "Great injera" in (llm.last_messages or [])[-1]["content"]

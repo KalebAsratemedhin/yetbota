@@ -19,6 +19,7 @@ func NewRouter(
 	recordReputation endpoint.Endpoint,
 	syncReputation endpoint.Endpoint,
 	serviceToken string,
+	readiness shared.Readiness,
 ) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", http.StripPrefix("/auth", authhttp.NewHandler(authEps, authn)))
@@ -28,6 +29,7 @@ func NewRouter(
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	mux.HandleFunc("GET /readyz", readiness.ServeHTTP)
 	swagger.Mount(mux)
 	return mux
 }

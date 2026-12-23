@@ -19,8 +19,8 @@ type EdgePage struct {
 	NextCursor string // empty when no further page
 }
 
-// Store persists follow edges in the shared graph DB (SurrealDB).
-// Other services may read the same store with equivalent SurrealQL.
+// Store persists follow edges. Postgres is the source of truth; graphsync copies
+// them to FalkorDB for graph reads by other services.
 type Store interface {
 	Follow(ctx context.Context, followerID, followeeID uuid.UUID) error
 	Unfollow(ctx context.Context, followerID, followeeID uuid.UUID) error

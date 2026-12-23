@@ -26,7 +26,7 @@ type FollowingStore interface {
 	FollowingIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 }
 
-// SimilarNeighborStore reads cosine-similar post edges from Surreal (ai-service graph).
+// SimilarNeighborStore reads cosine-similar post edges from FalkorDB (written by ai-service).
 type SimilarNeighborStore interface {
 	// Neighbors returns peer post IDs and cosine scores, highest score first.
 	Neighbors(ctx context.Context, seedID uuid.UUID) (ids []uuid.UUID, scores []float64, err error)
@@ -691,7 +691,12 @@ func (s *Service) buildHomeFeedItems(ctx context.Context, in FeedInput, hasLoc b
 	if s.follows != nil && in.ViewerID != uuid.Nil {
 		ids, err := s.follows.FollowingIDs(ctx, in.ViewerID)
 		if err != nil {
-			return nil, nil, err
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			// A generic feed beats no feed.
+			slog.Warn("feed_follows_unavailable", "err", err.Error())
+			ids = nil
 		}
 		authorIDs = ids
 		for _, id := range ids {
@@ -979,7 +984,7 @@ func (s *Service) syncAuthorReputation(ctx context.Context, authorID uuid.UUID) 
 }
 
 // Related returns other search hits for q (excluding the seed), then similar posts
-// from the Surreal cosine graph (FTS fallback when the graph has no edges).
+// from the cosine graph (FTS fallback when the graph has no edges or is unavailable).
 func (s *Service) Related(ctx context.Context, in RelatedInput) (RelatedResult, error) {
 	limit := in.Limit
 	if limit <= 0 {
@@ -1087,7 +1092,15 @@ func (s *Service) graphNeighbors(ctx context.Context, seedID uuid.UUID) ([]uuid.
 	if s.similar == nil {
 		return nil, nil, nil
 	}
-	return s.similar.Neighbors(ctx, seedID)
+	ids, scores, err := s.similar.Neighbors(ctx, seedID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		slog.Warn("similar_graph_unavailable", "err", err.Error())
+		return nil, nil, nil // callers fall back to full-text similarity
+	}
+	return ids, scores, nil
 }
 
 func (s *Service) filterExcludedQuery(ctx context.Context, ids []uuid.UUID, scores []float64, excludeQuery string) ([]uuid.UUID, []float64, error) {

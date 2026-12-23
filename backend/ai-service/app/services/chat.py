@@ -1,4 +1,4 @@
-"""RAG chat: embed query → retrieve content_embedding → LLM answer with sources."""
+"""RAG chat: embed query → vector search (or keyword fallback) → LLM answer with sources."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 from typing import Protocol, Sequence
 
 from app.domain.chat import ContentHit
-from app.domain.ports import EmbeddingProvider
+from app.domain.ports import DependencyUnavailable, EmbeddingProvider
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,8 @@ When helpful, say whether you used a post, comment, question, or answer — by n
 
 
 class ContentSearcher(Protocol):
+    def require_available(self) -> None: ...
+
     async def search_content(
         self,
         embedding: Sequence[float],
@@ -29,6 +31,10 @@ class ContentSearcher(Protocol):
         top_k: int,
         min_score: float,
     ) -> list[ContentHit]: ...
+
+
+class KeywordSearcher(Protocol):
+    async def search_text(self, query: str, *, top_k: int) -> list[ContentHit]: ...
 
 
 class ChatLLM(Protocol):
@@ -57,6 +63,7 @@ class ChatService:
         top_k: int = 8,
         min_score: float = 0.22,
         soft_min_score: float = 0.12,
+        fallback: KeywordSearcher | None = None,
     ) -> None:
         self._embedder = embedder
         self._searcher = searcher
@@ -64,6 +71,7 @@ class ChatService:
         self._top_k = top_k
         self._min_score = min_score
         self._soft_min_score = soft_min_score
+        self._fallback = fallback
 
     async def chat(
         self,
@@ -79,8 +87,13 @@ class ChatService:
                 "chat LLM is not configured (set GEMINI_API_KEY or OPENAI_API_KEY)"
             )
 
-        embedding = await self._embedder.embed(text, task="query")
-        hits = await self._retrieve(embedding)
+        try:
+            self._searcher.require_available()
+            embedding = await self._embedder.embed(text, task="query")
+            hits = await self._retrieve(embedding)
+        except DependencyUnavailable as exc:
+            logger.warning("chat_keyword_fallback reason=%s", exc)
+            hits = await self._keyword_hits(text)
         context = _format_context(hits)
         user_block = (
             f"Context:\n{context}\n\nUser question:\n{text}"
@@ -108,6 +121,11 @@ class ChatService:
             "model": self._llm.model_name,
             "sources": [_source_dict(h) for h in hits],
         }
+
+    async def _keyword_hits(self, text: str) -> list[ContentHit]:
+        if self._fallback is None:
+            return []
+        return await self._fallback.search_text(text, top_k=self._top_k)
 
     async def _retrieve(self, embedding: Sequence[float]) -> list[ContentHit]:
         """Prefer hits above min_score; else closest above soft_min_score."""

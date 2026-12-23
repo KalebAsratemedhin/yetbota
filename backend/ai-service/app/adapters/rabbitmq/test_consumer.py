@@ -11,6 +11,7 @@ from app.adapters.rabbitmq.consumer import (
     _on_message,
     safe_amqp_host,
 )
+from app.domain.ports import DependencyUnavailable
 from app.services.ingest import InvalidEventError
 
 
@@ -79,6 +80,18 @@ async def test_last_attempt_goes_to_dead_letter_queue():
     await _on_message(msg, infra_failure, ex)
     assert msg.acked
     assert ex.published[0][0] == QUEUE_CONTENT_DEAD
+
+
+@pytest.mark.asyncio
+async def test_dependency_outage_never_uses_up_attempts():
+    async def index_down(event, payload):
+        raise DependencyUnavailable("weaviate is not connected")
+
+    msg, ex = FakeMessage(POST_EVENT, attempt=MAX_ATTEMPTS), FakeExchange()
+    await _on_message(msg, index_down, ex)
+    assert msg.acked
+    assert ex.published[0][0] == QUEUE_CONTENT_RETRY
+    assert ex.published[0][1][ATTEMPT_HEADER] == MAX_ATTEMPTS
 
 
 @pytest.mark.asyncio

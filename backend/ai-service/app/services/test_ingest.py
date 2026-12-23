@@ -2,10 +2,9 @@ from uuid import uuid4
 
 import pytest
 
-from app.adapters.surreal.store import _cosine
 from app.domain.content_doc import ContentDocument
+from app.domain.ports import DependencyUnavailable
 from app.domain.post_doc import PostDocument
-from app.domain.similarity import SimilarHit
 from app.services.ingest import IngestService
 
 
@@ -54,36 +53,38 @@ class FakeEmbedder:
     model_name = "fake"
     dimensions = 3
 
+    def __init__(self) -> None:
+        self.calls = 0
+
     async def embed(self, text: str, *, task: str | None = None) -> list[float]:
+        self.calls += 1
         return [0.1, 0.2, 0.3]
 
 
-class FakeStore:
-    def __init__(self, hits: list[SimilarHit] | None = None) -> None:
-        self.items = []
-        self.content = []
-        self.hits = hits or []
-        self.edges: list[tuple] = []
+class FakeIndex:
+    def __init__(self, available: bool = True) -> None:
+        self.available = available
+        self.docs: list[ContentDocument] = []
 
-    async def upsert_embedding(self, post, text, embedding, model):
-        self.items.append((post.id, text, list(embedding), model))
+    def require_available(self) -> None:
+        if not self.available:
+            raise DependencyUnavailable("down")
 
-    async def upsert_content(self, doc, embedding, model):
-        self.content.append((doc.kind, doc.entity_id, doc.text, list(embedding), model))
-
-    async def find_similar(self, embedding, exclude_post_id, *, top_k, min_score):
-        return [h for h in self.hits if h.score >= min_score][:top_k]
-
-    async def replace_similar_edges(self, from_post_id, hits):
-        self.edges.append((from_post_id, list(hits)))
+    async def upsert(self, doc, embedding, model):
+        self.docs.append(doc)
 
 
-@pytest.mark.asyncio
-async def test_ingest_post_ok_writes_edges_and_content():
-    pid = uuid4()
-    other = uuid4()
-    doc = PostDocument(
-        id=pid,
+class FakePlaces:
+    def __init__(self) -> None:
+        self.posts = []
+
+    async def after_post_ingest(self, post, embedding):
+        self.posts.append(post.id)
+
+
+def _post() -> PostDocument:
+    return PostDocument(
+        id=uuid4(),
         author_id=uuid4(),
         title="Tomoca",
         caption="Great coffee",
@@ -91,25 +92,48 @@ async def test_ingest_post_ok_writes_edges_and_content():
         lng=38.0,
         hashtags="cafe addis",
     )
-    store = FakeStore(hits=[SimilarHit(post_id=other, score=0.9)])
-    svc = IngestService(FakeReader(doc), FakeEmbedder(), store, similarity_min_score=0.5)
-    assert await svc.ingest_post(pid) is True
-    assert len(store.items) == 1
-    assert len(store.content) == 1
-    assert store.content[0][0] == "post"
-    assert len(store.edges) == 1
-    assert store.edges[0][0] == pid
-    assert store.edges[0][1][0].post_id == other
+
+
+@pytest.mark.asyncio
+async def test_ingest_post_indexes_once_and_requests_edges():
+    post, index, places, nudges = _post(), FakeIndex(), FakePlaces(), []
+    svc = IngestService(
+        FakeReader(post), FakeEmbedder(), index,
+        on_post_indexed=lambda: nudges.append(1), place_attach=places,
+    )
+    assert await svc.handle_event("post.created", {"post_id": str(post.id)}) is True
+    assert [(d.kind, d.entity_id) for d in index.docs] == [("post", post.id)]
+    assert nudges == [1]
+    assert places.posts == [post.id]
+
+
+@pytest.mark.asyncio
+async def test_index_only_skips_place_attach():
+    post, index, places = _post(), FakeIndex(), FakePlaces()
+    svc = IngestService(FakeReader(post), FakeEmbedder(), index, place_attach=places)
+    await svc.handle_event("post.created", {"post_id": str(post.id), "index_only": True})
+    assert len(index.docs) == 1
+    assert places.posts == []
+
+
+@pytest.mark.asyncio
+async def test_index_outage_raises_before_paying_for_an_embedding():
+    post, embedder = _post(), FakeEmbedder()
+    comment = ContentDocument(kind="comment", entity_id=uuid4(), author_id=uuid4(), text="x")
+    svc = IngestService(FakeReader(post, comment=comment), embedder, FakeIndex(available=False))
+    with pytest.raises(DependencyUnavailable):
+        await svc.ingest_post(post.id)
+    with pytest.raises(DependencyUnavailable):
+        await svc.ingest_comment(comment.entity_id)
+    assert embedder.calls == 0
 
 
 @pytest.mark.asyncio
 async def test_ingest_post_missing():
-    store = FakeStore()
-    svc = IngestService(FakeReader(None), FakeEmbedder(), store)
+    index = FakeIndex()
+    svc = IngestService(FakeReader(None), FakeEmbedder(), index)
     assert await svc.ingest_post(uuid4()) is False
-    assert store.items == []
-    assert store.content == []
-    assert store.edges == []
+    assert index.docs == []
 
 
 @pytest.mark.asyncio
@@ -124,13 +148,11 @@ async def test_ingest_comment_content_only():
         parent_id=pid,
         post_id=pid,
     )
-    store = FakeStore()
-    svc = IngestService(FakeReader(comment=comment), FakeEmbedder(), store)
+    index = FakeIndex()
+    svc = IngestService(FakeReader(comment=comment), FakeEmbedder(), index)
     assert await svc.ingest_comment(cid) is True
-    assert store.items == []
-    assert store.edges == []
-    assert len(store.content) == 1
-    assert store.content[0][0] == "comment"
+    assert len(index.docs) == 1
+    assert index.docs[0].kind == "comment"
 
 
 @pytest.mark.asyncio
@@ -144,10 +166,10 @@ async def test_ingest_answer_prepends_via_reader_text():
         text="Q:\nIs it open?\nA:\nYes until 10",
         parent_id=qid,
     )
-    store = FakeStore()
-    svc = IngestService(FakeReader(answer=answer), FakeEmbedder(), store)
+    index = FakeIndex()
+    svc = IngestService(FakeReader(answer=answer), FakeEmbedder(), index)
     assert await svc.handle_event("answer.created", {"answer_id": str(aid)}) is True
-    assert store.content[0][2].startswith("Q:\n")
+    assert index.docs[0].text.startswith("Q:\n")
 
 
 def test_embed_text_joins_fields():
@@ -161,12 +183,3 @@ def test_embed_text_joins_fields():
         hashtags=" c ",
     )
     assert doc.embed_text() == "A\nB\nc"
-
-
-def test_cosine_identical():
-    v = [1.0, 0.0, 0.0]
-    assert abs(_cosine(v, v) - 1.0) < 1e-9
-
-
-def test_cosine_orthogonal():
-    assert abs(_cosine([1.0, 0.0], [0.0, 1.0])) < 1e-9

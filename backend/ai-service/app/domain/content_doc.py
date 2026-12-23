@@ -20,8 +20,3 @@ class ContentDocument:
     title: str = ""
     lat: float | None = None
     lng: float | None = None
-
-    @property
-    def record_key(self) -> str:
-        """Stable Surreal record id: kind_entityuuid."""
-        return f"{self.kind}_{self.entity_id}"

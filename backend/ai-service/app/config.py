@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Runtime config — same Postgres/Surreal as other local services."""
+    """Runtime config — same Postgres/FalkorDB as other local services."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -16,11 +16,16 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://postgres:postgres@localhost:5433/yetbota"
     )
 
-    surreal_url: str = "ws://localhost:8000"
-    surreal_namespace: str = "yetbota"
-    surreal_database: str = "main"
-    surreal_username: str = "root"
-    surreal_password: str = "root"
+    # Vector index. Empty URL = disabled (chat uses Postgres full-text search).
+    weaviate_url: str = ""
+    weaviate_api_key: str = ""
+    # Use a new name when changing the embedding model or dimensions.
+    weaviate_collection: str = "YetbotaContent"
+    weaviate_grpc_port: int = 50051  # self-hosted only
+
+    # Similar-post graph. Empty URL = disabled (related posts use full-text search).
+    falkordb_url: str = ""
+    falkordb_graph: str = "yetbota"
 
     http_host: str = "0.0.0.0"
     http_port: int = 8083

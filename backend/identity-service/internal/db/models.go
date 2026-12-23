@@ -14,6 +14,18 @@ type Badge struct {
 	Description string `json:"description"`
 }
 
+type Follow struct {
+	FollowerID pgtype.UUID        `json:"follower_id"`
+	FolloweeID pgtype.UUID        `json:"followee_id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type FollowGraphPending struct {
+	FollowerID pgtype.UUID `json:"follower_id"`
+	FolloweeID pgtype.UUID `json:"followee_id"`
+	Version    int64       `json:"version"`
+}
+
 type RefreshToken struct {
 	ID        pgtype.UUID        `json:"id"`
 	UserID    pgtype.UUID        `json:"user_id"`

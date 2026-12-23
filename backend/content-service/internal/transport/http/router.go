@@ -18,6 +18,7 @@ func NewRouter(
 	internalEps internalapi.Endpoints,
 	authn shared.TokenAuthenticator,
 	serviceToken string,
+	readiness shared.Readiness,
 ) http.Handler {
 	mux := http.NewServeMux()
 	postshttp.Mount(mux, postsEps, authn)
@@ -28,6 +29,7 @@ func NewRouter(
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	mux.HandleFunc("GET /readyz", readiness.ServeHTTP)
 	swagger.Mount(mux)
 	return mux
 }

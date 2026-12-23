@@ -1177,11 +1177,11 @@ const listSimilarPosts = `-- name: ListSimilarPosts :many
 SELECT
     p.id, p.author_id, p.title, p.caption, p.lat, p.lng, p.media_mode,
     p.like_count, p.dislike_count, p.comment_count, p.share_count, p.bookmark_count, p.created_at,
-    ts_rank(p.search_vector, plainto_tsquery('english', $1::text))::float8 AS rank
+    ts_rank(p.search_vector, replace(plainto_tsquery('english', $1::text)::text, '&', '|')::tsquery)::float8 AS rank
 FROM posts p
 WHERE p.id <> $2
   AND length(trim($1::text)) > 0
-  AND p.search_vector @@ plainto_tsquery('english', $1::text)
+  AND p.search_vector @@ replace(plainto_tsquery('english', $1::text)::text, '&', '|')::tsquery
   AND (
     $3::text IS NULL
     OR length(trim($3::text)) = 0
@@ -1190,9 +1190,9 @@ WHERE p.id <> $2
   AND (
     $4::float8 IS NULL
     OR (
-      ts_rank(p.search_vector, plainto_tsquery('english', $1::text)) < $4::float8
+      ts_rank(p.search_vector, replace(plainto_tsquery('english', $1::text)::text, '&', '|')::tsquery) < $4::float8
       OR (
-        ts_rank(p.search_vector, plainto_tsquery('english', $1::text)) = $4::float8
+        ts_rank(p.search_vector, replace(plainto_tsquery('english', $1::text)::text, '&', '|')::tsquery) = $4::float8
         AND (p.created_at, p.id) < ($5::timestamptz, $6::uuid)
       )
     )
@@ -1228,6 +1228,7 @@ type ListSimilarPostsRow struct {
 	Rank          float64            `json:"rank"`
 }
 
+// Matches ANY seed word (plainto_tsquery alone requires all of them), best rank first.
 func (q *Queries) ListSimilarPosts(ctx context.Context, arg ListSimilarPostsParams) ([]ListSimilarPostsRow, error) {
 	rows, err := q.db.Query(ctx, listSimilarPosts,
 		arg.SeedText,

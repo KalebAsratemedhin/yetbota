@@ -2,6 +2,8 @@
 
 Failure handling:
 - Malformed payloads (bad JSON, missing/invalid ids) are logged and dropped.
+- DependencyUnavailable (vector index paused or unreachable) waits in the delay
+  queue for as long as the outage lasts, without using up attempts.
 - Any other failure (DB down, embedding API error, …) is retried: the message
   is re-published to a delay queue whose TTL dead-letters it back onto the main
   queue, so retries never block other messages.
@@ -22,6 +24,7 @@ import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractIncomingMessage
 
 from app.config import Settings
+from app.domain.ports import DependencyUnavailable
 from app.services.ingest import InvalidEventError
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,7 @@ QUEUE_CONTENT_RETRY = "ai.content.ingest.retry"
 QUEUE_CONTENT_DEAD = "ai.content.ingest.dead"
 
 RETRY_DELAY_MS = 30_000
+CONNECT_RETRY_MAX_S = 60.0
 MAX_ATTEMPTS = 8  # ~4 minutes of retries at RETRY_DELAY_MS
 ATTEMPT_HEADER = "x-attempt"
 
@@ -119,7 +123,15 @@ async def _on_message(
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         try:
-            if attempt >= MAX_ATTEMPTS:
+            if isinstance(exc, DependencyUnavailable):
+                logger.warning(
+                    "ingest_waiting_for_dependency event=%s retry_in_s=%s reason=%s",
+                    event, RETRY_DELAY_MS // 1000, exc,
+                )
+                await _reroute(
+                    default_exchange, message, QUEUE_CONTENT_RETRY, attempt, error
+                )
+            elif attempt >= MAX_ATTEMPTS:
                 logger.exception(
                     "ingest_dead_lettered event=%s attempt=%s payload=%s",
                     event, attempt, payload,
@@ -145,6 +157,32 @@ async def _on_message(
 
 
 async def run_consumer(
+    settings: Settings,
+    stop: asyncio.Event,
+    handle: EventHandler,
+) -> None:
+    """Consume until stop is set, retrying if RabbitMQ is down at startup.
+
+    Once connected, aio_pika's robust connection handles later disconnects.
+    """
+    delay = 2.0
+    while not stop.is_set():
+        try:
+            await _consume(settings, stop, handle)
+            return
+        except Exception as exc:
+            logger.warning(
+                "rabbitmq_connect_failed host=%s retry_in_s=%.0f error=%s",
+                safe_amqp_host(settings.rabbitmq_url), delay, type(exc).__name__,
+            )
+        try:
+            await asyncio.wait_for(stop.wait(), delay)
+        except TimeoutError:
+            pass
+        delay = min(delay * 2, CONNECT_RETRY_MAX_S)
+
+
+async def _consume(
     settings: Settings,
     stop: asyncio.Event,
     handle: EventHandler,

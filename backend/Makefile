@@ -21,7 +21,7 @@ help:
 	@echo "  make content-once  Run content-service once (no reload)"
 	@echo "  make ai            Run ai-service with uvicorn --reload"
 	@echo "  make ai-once       Run ai-service once (no reload)"
-	@echo "  make db-up         Start Postgres + SurrealDB + RabbitMQ + Adminer"
+	@echo "  make db-up         Start Postgres + FalkorDB + Weaviate + RabbitMQ + Adminer"
 	@echo "  make db-down       Stop compose services (keeps volumes)"
 	@echo "  make db-logs       Tail Postgres logs"
 	@echo "  make db-ps         Show compose status"
@@ -36,7 +36,8 @@ tools:
 db-up:
 	$(COMPOSE) up -d
 	@echo "Postgres: localhost:5433  db=yetbota"
-	@echo "SurrealDB: ws://localhost:8000  ns=yetbota db=main (root/root)"
+	@echo "FalkorDB: redis://localhost:6380  UI http://localhost:3001"
+	@echo "Weaviate: http://localhost:8085"
 	@echo "RabbitMQ: amqp://yetbota:yetbota@localhost:5672/  UI http://localhost:15672"
 	@echo "Adminer: http://localhost:8080"
 

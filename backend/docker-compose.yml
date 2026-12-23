@@ -18,22 +18,34 @@ services:
       timeout: 5s
       retries: 10
 
-  # Shared graph DB: identity writes follows; other services may read.
-  surrealdb:
-    image: surrealdb/surrealdb:v2.3.7
-    container_name: yetbota-surreal
-    user: root
-    command: start --log info --user root --pass root file:/data/database.db
+  # Graph: follows (copied from Postgres by identity) and similar posts (ai).
+  # No volume on purpose: like FalkorDB Cloud free, it refills itself when empty.
+  falkordb:
+    image: falkordb/falkordb:latest
+    container_name: yetbota-falkordb
     ports:
-      - "8000:8000"
-    volumes:
-      - yetbota_surreal:/data
+      - "6380:6379" # graph (Redis protocol)
+      - "3001:3000" # browser UI
     healthcheck:
-      test: ["CMD", "/surreal", "isready"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
-      start_period: 5s
+
+  # Vector index for chat and post similarity.
+  weaviate:
+    image: cr.weaviate.io/semitechnologies/weaviate:1.34.0
+    container_name: yetbota-weaviate
+    ports:
+      - "8085:8080"
+      - "50051:50051"
+    environment:
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      CLUSTER_HOSTNAME: node1
+      RAFT_BOOTSTRAP_EXPECT: "1"
+    volumes:
+      - yetbota_weaviate:/var/lib/weaviate
 
   rabbitmq:
     image: rabbitmq:3.13-management
@@ -64,4 +76,4 @@ services:
 
 volumes:
   yetbota_pgdata:
-  yetbota_surreal:
+  yetbota_weaviate:

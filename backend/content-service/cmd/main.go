@@ -13,13 +13,13 @@ import (
 	"github.com/yetbota/content-service/drivers/cloudinary"
 	"github.com/yetbota/content-service/drivers/config"
 	"github.com/yetbota/content-service/drivers/envfile"
+	"github.com/yetbota/content-service/drivers/falkor"
 	"github.com/yetbota/content-service/drivers/follow"
 	"github.com/yetbota/content-service/drivers/identity"
 	"github.com/yetbota/content-service/drivers/logger"
 	"github.com/yetbota/content-service/drivers/postgres"
 	"github.com/yetbota/content-service/drivers/rabbitmq"
 	"github.com/yetbota/content-service/drivers/similar"
-	"github.com/yetbota/content-service/drivers/surreal"
 	"github.com/yetbota/content-service/internal/services/endpoint"
 	placerepo "github.com/yetbota/content-service/internal/services/repository/place"
 	postrepo "github.com/yetbota/content-service/internal/services/repository/post"
@@ -57,7 +57,7 @@ func main() {
 		"http_addr", cfg.HTTP.Addr,
 		"migrate_on_start", cfg.MigrateOnStart,
 		"identity_base_url", cfg.Identity.BaseURL,
-		"surreal_url", cfg.Surreal.URL,
+		"falkordb_configured", cfg.FalkorDB.URL != "",
 		"cloudinary_configured", signer.Configured(),
 		"max_images", cfg.Media.MaxImages,
 		"max_av_duration_sec", cfg.Media.MaxAVDurationSec,
@@ -84,13 +84,13 @@ func main() {
 	defer pool.Close()
 	log.Info("postgres_connected")
 
-	sdb, err := surreal.Connect(ctx, cfg.Surreal)
+	// Connects on first use, so FalkorDB being down never blocks startup.
+	graph, err := falkor.New(cfg.FalkorDB.URL, cfg.FalkorDB.Graph)
 	if err != nil {
-		log.Error("surreal_failed", "err", err.Error())
+		log.Error("falkordb_config_invalid", "err", err.Error())
 		os.Exit(1)
 	}
-	defer func() { _ = sdb.Close(ctx) }()
-	log.Info("surreal_connected")
+	defer func() { _ = graph.Close() }()
 
 	idClient := identity.NewClient(cfg.Identity.BaseURL)
 	repClient := identity.NewReputationClient(cfg.Identity.BaseURL, cfg.Identity.ServiceToken)
@@ -114,8 +114,8 @@ func main() {
 	svc := postuc.NewService(
 		postStore,
 		signer,
-		follow.New(sdb),
-		similar.New(sdb),
+		follow.New(graph, pool),
+		similar.New(graph),
 		repClient,
 		pub,
 		postuc.FeedConfig{
@@ -212,7 +212,11 @@ func main() {
 		GetByPost: endpoint.MakeInternalGetByPostEndpoint(placeSvc),
 	}
 
-	router := httptransport.NewRouter(eps, qaEps, placesEps, internalEps, idClient, cfg.Identity.ServiceToken)
+	router := httptransport.NewRouter(eps, qaEps, placesEps, internalEps, idClient, cfg.Identity.ServiceToken,
+		shared.Readiness{
+			Required: map[string]func(context.Context) error{"postgres": pool.Ping},
+			Optional: map[string]func(context.Context) error{"falkordb": graph.Ping},
+		})
 	handler := shared.AccessLog(shared.CORS(cfg.CORS.AllowedOrigins, router))
 
 	log.Info("listening", "addr", cfg.HTTP.Addr)

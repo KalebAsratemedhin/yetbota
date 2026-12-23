@@ -5,6 +5,7 @@ each item costs one embedding call. Uses DATABASE_URL and RABBITMQ_URL.
 
     python -m app.scripts.backfill --since 2026-11-01            # posts only
     python -m app.scripts.backfill --since 2026-11-01 --kinds all
+    python -m app.scripts.backfill --kinds all --index-only      # rebuild the vector index
     python -m app.scripts.backfill --dry-run                     # count only
     python -m app.scripts.backfill --replay-dead                 # retry dead letters
 """
@@ -53,7 +54,9 @@ _KINDS = {
 }
 
 
-async def backfill(since: datetime, kinds: list[str], dry_run: bool) -> None:
+async def backfill(
+    since: datetime, kinds: list[str], dry_run: bool, index_only: bool = False
+) -> None:
     settings = get_settings()
     engine = create_engine(settings)
     batches: list[tuple[str, list[dict]]] = []
@@ -81,6 +84,8 @@ async def backfill(since: datetime, kinds: list[str], dry_run: bool) -> None:
         for event, payloads in batches:
             for p in payloads:
                 body = {"event": event, "occurred_at": datetime.now(UTC).isoformat(), **p}
+                if index_only:
+                    body["index_only"] = True
                 await exchange.publish(
                     aio_pika.Message(
                         json.dumps(body).encode(),
@@ -122,6 +127,8 @@ def main() -> None:
     ap.add_argument("--kinds", default="posts",
                     help="comma list of posts,comments,questions,answers, or 'all'")
     ap.add_argument("--dry-run", action="store_true", help="count, don't publish")
+    ap.add_argument("--index-only", action="store_true",
+                    help="re-embed only; skip place matching and its LLM calls")
     ap.add_argument("--replay-dead", action="store_true",
                     help="re-queue messages from the dead-letter queue instead")
     args = ap.parse_args()
@@ -134,7 +141,7 @@ def main() -> None:
     if unknown:
         ap.error(f"unknown kinds: {', '.join(unknown)}")
     since = datetime(args.since.year, args.since.month, args.since.day, tzinfo=UTC)
-    asyncio.run(backfill(since, kinds, args.dry_run))
+    asyncio.run(backfill(since, kinds, args.dry_run, args.index_only))
 
 
 if __name__ == "__main__":

@@ -275,14 +275,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(result_limit);
 
 -- name: ListSimilarPosts :many
+-- Matches ANY seed word (plainto_tsquery alone requires all of them), best rank first.
 SELECT
     p.id, p.author_id, p.title, p.caption, p.lat, p.lng, p.media_mode,
     p.like_count, p.dislike_count, p.comment_count, p.share_count, p.bookmark_count, p.created_at,
-    ts_rank(p.search_vector, plainto_tsquery('english', sqlc.arg(seed_text)::text))::float8 AS rank
+    ts_rank(p.search_vector, replace(plainto_tsquery('english', sqlc.arg(seed_text)::text)::text, '&', '|')::tsquery)::float8 AS rank
 FROM posts p
 WHERE p.id <> sqlc.arg(exclude_id)
   AND length(trim(sqlc.arg(seed_text)::text)) > 0
-  AND p.search_vector @@ plainto_tsquery('english', sqlc.arg(seed_text)::text)
+  AND p.search_vector @@ replace(plainto_tsquery('english', sqlc.arg(seed_text)::text)::text, '&', '|')::tsquery
   AND (
     sqlc.narg(exclude_query)::text IS NULL
     OR length(trim(sqlc.narg(exclude_query)::text)) = 0
@@ -291,9 +292,9 @@ WHERE p.id <> sqlc.arg(exclude_id)
   AND (
     sqlc.narg(cursor_rank)::float8 IS NULL
     OR (
-      ts_rank(p.search_vector, plainto_tsquery('english', sqlc.arg(seed_text)::text)) < sqlc.narg(cursor_rank)::float8
+      ts_rank(p.search_vector, replace(plainto_tsquery('english', sqlc.arg(seed_text)::text)::text, '&', '|')::tsquery) < sqlc.narg(cursor_rank)::float8
       OR (
-        ts_rank(p.search_vector, plainto_tsquery('english', sqlc.arg(seed_text)::text)) = sqlc.narg(cursor_rank)::float8
+        ts_rank(p.search_vector, replace(plainto_tsquery('english', sqlc.arg(seed_text)::text)::text, '&', '|')::tsquery) = sqlc.narg(cursor_rank)::float8
         AND (p.created_at, p.id) < (sqlc.narg(cursor_created_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
       )
     )

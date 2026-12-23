@@ -49,3 +49,17 @@ CREATE TABLE user_badges (
     awarded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, badge_id)
 );
+
+CREATE TABLE follows (
+    follower_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    followee_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (follower_id, followee_id)
+);
+
+CREATE TABLE follow_graph_pending (
+    follower_id UUID NOT NULL,
+    followee_id UUID NOT NULL,
+    version BIGINT NOT NULL DEFAULT 1,
+    PRIMARY KEY (follower_id, followee_id)
+);

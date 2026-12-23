@@ -373,8 +373,7 @@ paths:
       description: |
         Public read (auth optional; invalid Bearer → 401). Returns public profiles for
         users who follow `{id}`, newest follows first. Keyset pagination via `cursor` /
-        `next_cursor`. Hydrated from Postgres in one batch after reading follow edges
-        from SurrealDB. Follow/unfollow and search remain authenticated.
+        `next_cursor`. Hydrated in one batch. Follow/unfollow and search remain authenticated.
       operationId: listFollowers
       security: []
       parameters:
@@ -526,6 +525,16 @@ paths:
               schema:
                 type: string
                 example: ok
+  /readyz:
+    get:
+      tags: [Ops]
+      summary: Readiness and dependency status
+      operationId: readyz
+      responses:
+        "200":
+          description: "`status` is `ok`, or `degraded` when a fallback is in use"
+        "503":
+          description: Postgres is unavailable
 components:
   securitySchemes:
     bearerAuth:

@@ -12,8 +12,11 @@ alembic>=1.14.0,<2
 # HTTP client (identity introspect / internal calls later)
 httpx>=0.28.0,<1
 
-# SurrealDB graph
-surrealdb>=1.0.0,<2
+# Weaviate vector index
+weaviate-client>=4.16.0,<5
+
+# FalkorDB graph (Redis protocol)
+redis>=5.2.0,<9
 
 # Messaging (content → ai post.created)
 aio-pika>=9.4.0,<10

@@ -17,7 +17,7 @@ yetbota/
 │   ├── identity-service/     # Auth, profiles, follows, reputation
 │   ├── content-service/      # Posts, feed, places, Q&A, engagement
 │   ├── ai-service/           # Embeddings, place attach, RAG chat
-│   └── docker-compose.yml    # Postgres, SurrealDB, RabbitMQ, Adminer
+│   └── docker-compose.yml    # Postgres, FalkorDB, Weaviate, RabbitMQ, Adminer
 └── practices/                # Design / process references
 ```
 
@@ -28,7 +28,8 @@ yetbota/
 | Content API + Swagger | `http://localhost:8082` · `/swagger/index.html` |
 | AI API | `http://localhost:8083` |
 | Postgres | `localhost:5433` (`yetbota` / `postgres` / `postgres`) |
-| SurrealDB | `ws://localhost:8000` |
+| FalkorDB | `redis://localhost:6380` · UI `http://localhost:3001` |
+| Weaviate | `http://localhost:8085` |
 | RabbitMQ UI | `http://localhost:15672` (`yetbota` / `yetbota`) |
 | Adminer | `http://localhost:8080` |
 
@@ -53,9 +54,10 @@ yetbota/
        │                     │                       │
        ▼                     ▼                       ▼
    Postgres              Postgres                 Postgres
-   SurrealDB ◄────────── SurrealDB ◄──────────── SurrealDB
-   (follow writes)       (read follows,           (embeddings,
-                          similar edges)           similar edges)
+   FalkorDB  ──────────► FalkorDB  ◄──────────── FalkorDB
+   (follows copy)        (read follows,           (similar edges)
+                          similar edges)          Weaviate
+                                                  (embeddings)
        │                     │
        └──────── Cloudinary ─┘
             (avatars + post media via signed upload)
@@ -63,9 +65,9 @@ yetbota/
 
 | Service | Owns | Notable deps |
 | --- | --- | --- |
-| **identity-service** | Signup/signin, JWT access + opaque refresh, profiles/avatars, follow graph writes, reputation score/levels/badges, public leaderboard | Postgres, SurrealDB (follows), Cloudinary (avatars) |
-| **content-service** | Posts & media metadata, reactions/comments/bookmarks/share, search/hashtags/related, home + trending + top feeds, Q&A, place directory reads, interaction event log → reputation sync | Postgres, SurrealDB (read follows / similar), RabbitMQ publish, Cloudinary sign |
-| **ai-service** | Content embeddings, post `similar` edges, place attach/classify/summary, RAG `/chat` | Postgres, SurrealDB, RabbitMQ consume, Gemini (default) |
+| **identity-service** | Signup/signin, JWT access + opaque refresh, profiles/avatars, follow graph writes, reputation score/levels/badges, public leaderboard | Postgres (follows), FalkorDB (follow graph copy), Cloudinary (avatars) |
+| **content-service** | Posts & media metadata, reactions/comments/bookmarks/share, search/hashtags/related, home + trending + top feeds, Q&A, place directory reads, interaction event log → reputation sync | Postgres, FalkorDB (read follows / similar), RabbitMQ publish, Cloudinary sign |
+| **ai-service** | Content embeddings, post `similar` edges, place attach/classify/summary, RAG `/chat` | Postgres, Weaviate, FalkorDB, RabbitMQ consume, Gemini (default) |
 
 Cross-service auth: content and AI validate access tokens by calling identity **introspect** (not local-only JWT verify).
 
@@ -74,13 +76,25 @@ Cross-service auth: content and AI validate access tokens by calling identity **
 | Store | Role |
 | --- | --- |
 | **PostgreSQL** | Shared cluster, service-owned tables: users/auth/reputation (identity); posts, media, engagement, Q&A, places (content); AI-side relational needs |
-| **SurrealDB** | Shared graph: `user→follows→user`; post embeddings and `similar` edges; content embeddings for chat RAG |
+| **FalkorDB** | Graph reads: `(:User)-[:FOLLOWS]->(:User)`, `(:Post)-[:SIMILAR]->(:Post)`. Rebuildable copy, never the only copy |
+| **Weaviate** | One vector per post, comment, question and answer: chat RAG and post similarity. Rebuildable from Postgres |
 | **RabbitMQ** | `*.created` / `*.updated` (post, comment, question, answer) → `ai.content.ingest` |
 | **Cloudinary** | Binary media: client uploads with signatures from identity (avatars) or content (`/media/sign`) |
 
 ### Go service shape
 
-Identity and content follow a go-kit layered layout: transport → endpoint → usecase → repository, with drivers for Postgres (sqlc/pgx), Surreal, JWT, Cloudinary, and config. Migrations are goose SQL applied on startup.
+### When FalkorDB or Weaviate is down
+
+Both are hosted on free tiers that pause when idle, so no service needs them to start or to answer requests:
+
+| Down | What users see | Recovery |
+| --- | --- | --- |
+| FalkorDB | Feed reads follows from Postgres; related posts use full-text search | Missed changes are applied within about a minute; an emptied graph is rebuilt |
+| Weaviate | Chat retrieves with Postgres full-text search | New content waits in RabbitMQ and is indexed on return |
+
+`GET /healthz` is liveness only (use it for platform health checks). `GET /readyz` lists each dependency and reports `ok`, `degraded` (a fallback is active) or `unavailable` (503: Postgres is down).
+
+Identity and content follow a go-kit layered layout: transport → endpoint → usecase → repository, with drivers for Postgres (sqlc/pgx), FalkorDB, JWT, Cloudinary, and config. Migrations are goose SQL applied on startup.
 
 ### Frontend
 
@@ -124,7 +138,7 @@ Home discovery is a **two-phase, non-ML** ranker on content-service (`GET /feed`
 
 **Phase `home`.** Candidate pools are merged and de-duplicated:
 
-1. Posts from people you follow (Surreal follow graph; empty graph → recent global), and  
+1. Posts from people you follow (follow graph; follows nobody → recent global), and  
 2. Optional **nearby** posts within a configurable radius when the client sends lat/lng.
 
 Candidates are limited by a lookback window (default ~14 days) and a pool-size cap, then scored with Hacker News-style gravity plus YetBota boosts:
@@ -172,8 +186,8 @@ AI work is **event-driven**. content-service publishes `*.created` / `*.updated`
 
 1. Load the entity from Postgres (post, comment, question, or answer).  
 2. Embed text (default Gemini embeddings; optional local MiniLM).  
-3. Upsert into Surreal `content_embedding` (typed by `kind` / `entity_id` / parent) for **RAG chat**.  
-4. For **posts only**, also upsert `post_embedding`, find cosine neighbors above a min score, and replace outbound `similar` edges; this powers **Related posts**, separate from place identity.
+3. Upsert into the Weaviate collection (typed by `kind` / `entity_id` / parent) for **RAG chat**.  
+4. For **posts only**, a background sync finds cosine neighbors above a min score and replaces outbound `SIMILAR` edges in FalkorDB; this powers **Related posts**, separate from place identity.
 
 **Place directory (posts)**
 
@@ -183,7 +197,7 @@ On attach (and when membership/entries change), AI refreshes the Place **summary
 
 **Chat**
 
-`POST /chat` embeds the user message, retrieves nearby `content_embedding` chunks, and asks the chat LLM (default Gemini) for a grounded reply plus sources. Optional short history is supported; auth on chat is deferred in the current slice.
+`POST /chat` embeds the user message, retrieves the nearest content chunks from Weaviate, and asks the chat LLM (default Gemini) for a grounded reply plus sources. Optional short history is supported; auth on chat is deferred in the current slice.
 
 ---
 

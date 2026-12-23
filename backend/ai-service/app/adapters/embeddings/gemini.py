@@ -69,7 +69,7 @@ class GeminiEmbeddingClient:
             "content": {"parts": [{"text": body_text}]},
             "taskType": task_type,
         }
-        # Default native size is 3072; pin so Surreal HNSW dim stays stable.
+        # Default native size is 3072; pin so the vector index dimension stays stable.
         if self._dimensions > 0:
             payload["outputDimensionality"] = self._dimensions
 

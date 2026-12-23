@@ -12,7 +12,7 @@ import (
 type Config struct {
 	HTTP           HTTPConfig       `yaml:"http"`
 	Postgres       PostgresConfig   `yaml:"postgres"`
-	Surreal        SurrealConfig    `yaml:"surreal"`
+	FalkorDB       FalkorDBConfig   `yaml:"falkordb"`
 	Identity       IdentityConfig   `yaml:"identity"`
 	Cloudinary     CloudinaryConfig `yaml:"cloudinary"`
 	Media          MediaConfig      `yaml:"media"`
@@ -33,12 +33,10 @@ type PostgresConfig struct {
 	URL string `yaml:"url"`
 }
 
-type SurrealConfig struct {
-	URL       string `yaml:"url"`
-	Namespace string `yaml:"namespace"`
-	Database  string `yaml:"database"`
-	Username  string `yaml:"username"`
-	Password  string `yaml:"password"`
+// FalkorDBConfig is optional: with no URL the service runs on its fallbacks.
+type FalkorDBConfig struct {
+	URL   string `yaml:"url"`
+	Graph string `yaml:"graph"`
 }
 
 type IdentityConfig struct {
@@ -139,20 +137,11 @@ func Load(path string) (Config, error) {
 	if v := os.Getenv("INTERNAL_SERVICE_TOKEN"); v != "" && cfg.Identity.ServiceToken == "" {
 		cfg.Identity.ServiceToken = v
 	}
-	if v := os.Getenv("SURREAL_URL"); v != "" {
-		cfg.Surreal.URL = v
+	if v, ok := os.LookupEnv("FALKORDB_URL"); ok {
+		cfg.FalkorDB.URL = v // may be empty, to disable
 	}
-	if v := os.Getenv("SURREAL_NS"); v != "" {
-		cfg.Surreal.Namespace = v
-	}
-	if v := os.Getenv("SURREAL_DB"); v != "" {
-		cfg.Surreal.Database = v
-	}
-	if v := os.Getenv("SURREAL_USER"); v != "" {
-		cfg.Surreal.Username = v
-	}
-	if v := os.Getenv("SURREAL_PASS"); v != "" {
-		cfg.Surreal.Password = v
+	if v := os.Getenv("FALKORDB_GRAPH"); v != "" {
+		cfg.FalkorDB.Graph = v
 	}
 	if v := os.Getenv("CLOUDINARY_CLOUD_NAME"); v != "" {
 		cfg.Cloudinary.CloudName = v
@@ -213,20 +202,8 @@ func Load(path string) (Config, error) {
 	if cfg.Identity.ServiceToken == "" {
 		cfg.Identity.ServiceToken = "dev-internal-token"
 	}
-	if cfg.Surreal.URL == "" {
-		cfg.Surreal.URL = "ws://localhost:8000"
-	}
-	if cfg.Surreal.Namespace == "" {
-		cfg.Surreal.Namespace = "yetbota"
-	}
-	if cfg.Surreal.Database == "" {
-		cfg.Surreal.Database = "main"
-	}
-	if cfg.Surreal.Username == "" {
-		cfg.Surreal.Username = "root"
-	}
-	if cfg.Surreal.Password == "" {
-		cfg.Surreal.Password = "root"
+	if cfg.FalkorDB.Graph == "" {
+		cfg.FalkorDB.Graph = "yetbota"
 	}
 	if cfg.Feed.Gravity <= 0 {
 		cfg.Feed.Gravity = 1.5

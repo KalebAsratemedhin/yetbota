@@ -24,6 +24,17 @@ paths:
               schema:
                 type: string
                 example: ok
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness and dependency status
+      operationId: readyz
+      security: []
+      responses:
+        "200":
+          description: "`status` is `ok`, or `degraded` when a fallback is in use"
+        "503":
+          description: Postgres is unavailable
   /media/sign:
     post:
       tags: [Media]
@@ -265,8 +276,8 @@ paths:
       description: |
         Not the home feed. When `q` is set (e.g. opened from search), returns other
         posts matching that query first; after those are exhausted, returns posts
-        similar to the seed via Surreal cosine `similar` edges (FTS fallback when
-        the graph has no neighbors). Without `q`, only similar.
+        similar to the seed via the cosine similarity graph (FTS fallback when the
+        graph has no neighbors or is unavailable). Without `q`, only similar.
       operationId: listRelatedPosts
       security: []
       parameters:

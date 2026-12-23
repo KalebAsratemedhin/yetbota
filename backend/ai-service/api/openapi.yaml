@@ -3,8 +3,8 @@ info:
   title: YetBota AI Service
   version: 0.2.0
   description: |
-    Ingests post/comment/question/answer events into Surreal embeddings.
-    Exposes RAG chat over the typed `content_embedding` index.
+    Ingests post/comment/question/answer events into a Weaviate vector index.
+    Exposes RAG chat over that index (Postgres full-text search when it is unavailable).
 servers:
   - url: http://localhost:8083
 paths:
@@ -16,12 +16,22 @@ paths:
       responses:
         "200":
           description: OK
+  /readyz:
+    get:
+      tags: [Health]
+      summary: Readiness and dependency status
+      operationId: readyz
+      responses:
+        "200":
+          description: "`status` is `ok`, or `degraded` when a fallback is in use"
+        "503":
+          description: Postgres is unavailable
   /chat:
     post:
       tags: [Chat]
       summary: RAG chat
       description: |
-        Embeds the user message, retrieves similar content chunks from Surreal
+        Embeds the user message, retrieves similar content chunks from Weaviate
         (`post` / `comment` / `question` / `answer`), then answers with the
         configured chat LLM (default Gemini 2.5 Flash; switch via
         `CHAT_LLM_PROVIDER`) using that context. Returns the reply plus source

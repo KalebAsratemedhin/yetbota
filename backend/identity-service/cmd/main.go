@@ -13,10 +13,11 @@ import (
 	"github.com/yetbota/identity-service/drivers/cloudinary"
 	"github.com/yetbota/identity-service/drivers/config"
 	"github.com/yetbota/identity-service/drivers/envfile"
+	"github.com/yetbota/identity-service/drivers/falkor"
 	"github.com/yetbota/identity-service/drivers/logger"
 	"github.com/yetbota/identity-service/drivers/postgres"
-	"github.com/yetbota/identity-service/drivers/surreal"
 	"github.com/yetbota/identity-service/internal/services/endpoint"
+	"github.com/yetbota/identity-service/internal/services/graphsync"
 	followrepo "github.com/yetbota/identity-service/internal/services/repository/follow"
 	reprepo "github.com/yetbota/identity-service/internal/services/repository/reputation"
 	userrepo "github.com/yetbota/identity-service/internal/services/repository/user"
@@ -53,9 +54,7 @@ func main() {
 		"cors_origins", len(cfg.CORS.AllowedOrigins),
 		"access_ttl_minutes", cfg.JWT.AccessTTLMinutes,
 		"refresh_ttl_days", cfg.JWT.RefreshTTLDays,
-		"surreal_url", cfg.Surreal.URL,
-		"surreal_ns", cfg.Surreal.Namespace,
-		"surreal_db", cfg.Surreal.Database,
+		"falkordb_configured", cfg.FalkorDB.URL != "",
 		"cloudinary_configured", images.Configured(),
 		"internal_token_set", cfg.Internal.ServiceToken != "",
 	)
@@ -79,22 +78,24 @@ func main() {
 	defer pool.Close()
 	log.Info("postgres_connected")
 
-	sdb, err := surreal.Connect(ctx, cfg.Surreal)
+	// Connects on first use, so FalkorDB being down never blocks startup.
+	graph, err := falkor.New(cfg.FalkorDB.URL, cfg.FalkorDB.Graph)
 	if err != nil {
-		log.Error("surreal_failed", "err", err.Error())
+		log.Error("falkordb_config_invalid", "err", err.Error())
 		os.Exit(1)
 	}
-	defer func() { _ = sdb.Close(ctx) }()
-	log.Info("surreal_connected")
-
-	if err := surreal.EnsureSchema(ctx, sdb); err != nil {
-		log.Error("surreal_schema_failed", "err", err.Error())
-		os.Exit(1)
-	}
-	log.Info("surreal_schema_ok")
+	defer func() { _ = graph.Close() }()
 
 	repo := userrepo.New(pool)
-	follows := followrepo.NewStore(sdb)
+	syncer := graphsync.New(pool, graph, log)
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		syncer.Run(ctx)
+	}()
+	// Runs before the deferred closes above, so the syncer never outlives them.
+	defer func() { stop(); <-syncDone }()
+	follows := followrepo.NewStore(pool, syncer.Nudge)
 	repStore := reprepo.New(pool)
 	repSvc := repuc.NewService(repStore, repuc.Config{})
 	hasher := auth.NewBcryptHasher()
@@ -130,6 +131,10 @@ func main() {
 		endpoint.MakeRecordReputationEndpoint(repSvc),
 		endpoint.MakeSyncReputationEndpoint(repSvc),
 		cfg.Internal.ServiceToken,
+		shared.Readiness{
+			Required: map[string]func(context.Context) error{"postgres": pool.Ping},
+			Optional: map[string]func(context.Context) error{"falkordb": graph.Ping},
+		},
 	)
 	handler := shared.AccessLog(shared.CORS(cfg.CORS.AllowedOrigins, router))
 

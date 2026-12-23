@@ -532,7 +532,7 @@ SELECT
     WHERE pp2.place_id = pe.id
     ORDER BY (po2.like_count + po2.comment_count + po2.share_count + po2.bookmark_count) DESC, po2.id DESC
     LIMIT 1
-  ), '') AS cover_url
+  ), '')::text AS cover_url
 FROM place_eng pe
 WHERE (
     $1::bigint IS NULL
@@ -561,7 +561,7 @@ type ListTopPlacesRow struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 	EngagementScore  int64              `json:"engagement_score"`
-	CoverUrl         interface{}        `json:"cover_url"`
+	CoverUrl         string             `json:"cover_url"`
 }
 
 // Absolute engagement = sum of attached posts' (likes+comments+shares+bookmarks).

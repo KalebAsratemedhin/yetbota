@@ -1,1 +1,1 @@
-"""Infrastructure adapters (Postgres, Surreal, external APIs)."""
+"""Infrastructure adapters (Postgres, Weaviate, FalkorDB, external APIs)."""

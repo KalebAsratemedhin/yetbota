@@ -34,8 +34,8 @@ paths:
         Embeds the user message, retrieves similar content chunks from Weaviate
         (`post` / `comment` / `question` / `answer`), then answers with the
         configured chat LLM (default Gemini 2.5 Flash; switch via
-        `CHAT_LLM_PROVIDER`) using that context. Returns the reply plus source
-        snippets.
+        `CHAT_LLM_PROVIDER`) using that context. Returns the reply plus the
+        snippets the answer actually used as sources (possibly none).
 
         Signed-in callers send `Authorization: Bearer` (20 messages per 10 minutes).
         Public visitors are accepted only through the website, which sends

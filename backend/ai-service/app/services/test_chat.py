@@ -4,7 +4,7 @@ import pytest
 
 from app.domain.chat import ContentHit
 from app.domain.ports import DependencyUnavailable
-from app.services.chat import SYSTEM_PROMPT, ChatService, _format_context
+from app.services.chat import SYSTEM_PROMPT, ChatService, _format_context, _split_sources
 
 
 class FakeEmbedder:
@@ -31,6 +31,7 @@ class FakeSearcher:
 class FakeLLM:
     configured = True
     model_name = "fake-llm"
+    answer = "Try Mama's kitchen nearby.\nSOURCES: 1"
     last_system: str | None = None
     last_messages: list[dict[str, str]] | None = None
 
@@ -39,7 +40,7 @@ class FakeLLM:
         self.last_messages = messages
         assert system
         assert messages
-        return "Try Mama's kitchen nearby."
+        return self.answer
 
 
 @pytest.mark.asyncio
@@ -173,3 +174,27 @@ async def test_chat_uses_keyword_search_when_index_is_down():
     out = await svc.chat("injera?")
     assert len(out["sources"]) == 1
     assert "Great injera" in (llm.last_messages or [])[-1]["content"]
+
+
+def _hits(n: int) -> list[ContentHit]:
+    return [
+        ContentHit(kind="post", entity_id=uuid4(), score=0.6, text="t", title=str(i))
+        for i in range(1, n + 1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "reply", "titles"),
+    [
+        ("Go to Tomoca.\n\nSOURCES: 1, 3", "Go to Tomoca.", ["1", "3"]),
+        ("Go.\n**Sources:** [2], [2]\n", "Go.", ["2"]),
+        ("Hello!\nSOURCES: none", "Hello!", []),
+        ("SOURCES: none", "", []),
+        ("Go.\nSOURCES: 9, 0", "Go.", []),
+        ("No marker, but sources: vary by town", "No marker, but sources: vary by town", []),
+    ],
+)
+def test_only_cited_snippets_become_sources(raw, reply, titles):
+    got_reply, used = _split_sources(raw, _hits(3))
+    assert got_reply == reply
+    assert [h.title for h in used] == titles

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Protocol, Sequence
 
 from app.domain.chat import ContentHit
@@ -18,7 +19,18 @@ briefly and suggest what the user could ask instead.
 Be concise, friendly, and specific about places (use titles / place names from context).
 Never invent venues, hours, or facts that are not in the context.
 Never mention internal IDs, UUIDs, database keys, or phrases like "post ID …".
-When helpful, say whether you used a post, comment, question, or answer — by name/topic only."""
+When helpful, say whether you used a post, comment, question, or answer — by name/topic only.
+Never write snippet numbers such as [1] in the answer itself.
+
+After the answer, always add one last line listing the numbers of the snippets the
+answer actually relies on, for example:
+SOURCES: 1, 3
+Leave out snippets that are off-topic or that you did not use. If you used none
+(greetings, small talk, nothing relevant), write:
+SOURCES: none"""
+
+# Tolerates markdown around the marker, e.g. "**SOURCES:** [1], [3]".
+_SOURCES_LINE = re.compile(r"\n?^[ \t*_#>-]*SOURCES?[ \t*_]*:(.*)\Z", re.I | re.M | re.S)
 
 
 class ContentSearcher(Protocol):
@@ -109,17 +121,19 @@ class ChatService:
                 messages.append({"role": role, "content": content})
         messages.append({"role": "user", "content": user_block})
 
-        reply = await self._llm.complete(system=SYSTEM_PROMPT, messages=messages)
+        raw = await self._llm.complete(system=SYSTEM_PROMPT, messages=messages)
+        reply, used = _split_sources(raw, hits)
         logger.info(
-            "chat_ok model=%s hits=%s reply_chars=%s",
+            "chat_ok model=%s hits=%s used=%s reply_chars=%s",
             self._llm.model_name,
             len(hits),
+            len(used),
             len(reply),
         )
         return {
             "reply": reply,
             "model": self._llm.model_name,
-            "sources": [_source_dict(h) for h in hits],
+            "sources": [_source_dict(h) for h in used],
         }
 
     async def _keyword_hits(self, text: str) -> list[ContentHit]:
@@ -145,6 +159,22 @@ class ChatService:
             floor,
         )
         return candidates
+
+
+def _split_sources(raw: str, hits: list[ContentHit]) -> tuple[str, list[ContentHit]]:
+    """Separate the answer from its SOURCES line; return only the snippets it used.
+
+    Retrieval always returns the nearest snippets, relevant or not, and embedding
+    scores do not separate the two. The model has read them, so it decides. Without
+    a SOURCES line, no source is claimed.
+    """
+    match = _SOURCES_LINE.search(raw)
+    if match is None:
+        logger.warning("chat_sources_line_missing")
+        return raw.strip(), []
+    numbers = dict.fromkeys(int(n) for n in re.findall(r"\d+", match.group(1)))
+    used = [hits[n - 1] for n in numbers if 1 <= n <= len(hits)]
+    return raw[: match.start()].strip(), used
 
 
 def _format_context(hits: list[ContentHit]) -> str:

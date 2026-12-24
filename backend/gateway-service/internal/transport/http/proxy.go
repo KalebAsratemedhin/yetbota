@@ -13,7 +13,10 @@ import (
 	"github.com/yetbota/gateway-service/internal/transport/http/shared"
 )
 
-// Headers that services trust from each other; never accepted from outside.
+// Headers that services trust from each other. They are stripped from outside
+// requests, except on the way to ai-service: the website's server uses them to
+// vouch for public chat visitors, and ai-service ignores them unless the token
+// is valid.
 var internalHeaders = []string{"X-Service-Token", "X-Visitor-Id", "X-Client-IP"}
 
 func newTransport(timeout time.Duration) *http.Transport {
@@ -25,7 +28,7 @@ func newTransport(timeout time.Duration) *http.Transport {
 	return t
 }
 
-func newProxy(name, baseURL string, transport http.RoundTripper) (http.Handler, error) {
+func newProxy(name, baseURL string, passInternalHeaders bool, transport http.RoundTripper) (http.Handler, error) {
 	target, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s url: %w", name, err)
@@ -34,8 +37,10 @@ func newProxy(name, baseURL string, transport http.RoundTripper) (http.Handler, 
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
-			for _, h := range internalHeaders {
-				pr.Out.Header.Del(h)
+			if !passInternalHeaders {
+				for _, h := range internalHeaders {
+					pr.Out.Header.Del(h)
+				}
 			}
 			// The gateway answers CORS itself; without Origin, services add no
 			// CORS headers that would duplicate ours.

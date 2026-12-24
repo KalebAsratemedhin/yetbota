@@ -52,7 +52,7 @@ func NewHandler(cfg config.Config) (http.Handler, error) {
 		{"content", cfg.Upstreams.Content, contentRoutes},
 		{"ai", cfg.Upstreams.AI, aiRoutes},
 	} {
-		proxy, err := newProxy(svc.name, svc.baseURL, transport)
+		proxy, err := newProxy(svc.name, svc.baseURL, svc.name == "ai", transport)
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +67,7 @@ func NewHandler(cfg config.Config) (http.Handler, error) {
 	}
 	mux.HandleFunc("/", notFound)
 
-	api := shared.RateLimit(cfg.RateLimit.RequestsPerMinute, rejectDotSegments(limitBody(cfg.HTTP.MaxBodyBytes, mux)))
+	api := rejectDotSegments(limitBody(cfg.HTTP.MaxBodyBytes, mux))
 
 	// Health checks skip the rate limit so the platform can always probe.
 	root := http.NewServeMux()
@@ -75,7 +75,12 @@ func NewHandler(cfg config.Config) (http.Handler, error) {
 		_, _ = w.Write([]byte("ok"))
 	})
 	root.Handle("GET /readyz", readiness(upstreams))
-	root.Handle("/", api)
+	// Public chat arrives from the website's server, so all visitors share its IP.
+	// ai-service enforces its own per-visitor, per-IP and per-user limits.
+	for _, pattern := range aiRoutes {
+		root.Handle(pattern, api)
+	}
+	root.Handle("/", shared.RateLimit(cfg.RateLimit.RequestsPerMinute, api))
 
 	return shared.ClientIP(cfg.HTTP.TrustedProxyHops,
 		shared.AccessLog(shared.CORS(cfg.CORS.AllowedOrigins, root))), nil

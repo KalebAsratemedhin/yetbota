@@ -7,11 +7,16 @@ import {
 import { clearCredentials, setCredentials, type AuthState } from "@/lib/auth/authSlice";
 import { toAuthSession, type AuthResponse } from "@/lib/auth/types";
 
-export const IDENTITY_API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8081";
+/** The gateway URL, which serves every API. */
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL;
 
+export const IDENTITY_API_BASE = API_BASE || "http://localhost:8081";
+
+/** Set NEXT_PUBLIC_CONTENT_API_BASE_URL only to bypass the gateway. */
 export const CONTENT_API_BASE =
-  process.env.NEXT_PUBLIC_CONTENT_API_BASE_URL ?? "http://localhost:8082";
+  process.env.NEXT_PUBLIC_CONTENT_API_BASE_URL ||
+  API_BASE ||
+  "http://localhost:8082";
 
 type AuthRoot = { auth: AuthState };
 

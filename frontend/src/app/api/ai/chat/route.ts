@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+/** The gateway by default; AI_API_BASE_URL bypasses it. */
 const AI_SERVICE_BASE =
   process.env.AI_API_BASE_URL?.trim() ||
   process.env.NEXT_PUBLIC_AI_API_BASE_URL?.trim() ||
+  process.env.NEXT_PUBLIC_API_BASE_URL?.trim() ||
   "http://localhost:8083";
 
 /** Server-only; must match INTERNAL_SERVICE_TOKEN on the AI service. */

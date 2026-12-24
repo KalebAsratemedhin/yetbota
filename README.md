@@ -77,16 +77,15 @@ yetbota/
 
 It also handles CORS, request ids (`X-Request-ID`, shared with service logs), a body size cap, upstream timeouts, and an optional per-IP rate limit. Token checks stay in the services.
 
-To send the frontend through it, set both URLs to the gateway:
+To send the frontend through it, set one URL (and leave `NEXT_PUBLIC_CONTENT_API_BASE_URL` unset; it overrides the content URL when bypassing the gateway):
 
 ```bash
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8084
-NEXT_PUBLIC_CONTENT_API_BASE_URL=http://localhost:8084
 ```
 
-Leave `AI_API_BASE_URL` pointing at ai-service: the Next.js chat route vouches for public visitors with the service token, which the gateway strips from outside requests. `/chat` through the gateway is for signed-in users.
+The Next.js chat route uses the same URL (`AI_API_BASE_URL` overrides it) and needs `INTERNAL_SERVICE_TOKEN` to vouch for public visitors. The gateway passes the service token and visitor headers on `/chat` only, where ai-service verifies them, and strips them everywhere else.
 
-When deployed, set `IDENTITY_BASE_URL`, `CONTENT_BASE_URL`, `AI_BASE_URL` and `CORS_ALLOWED_ORIGINS`. The rate limit is off by default: set `TRUSTED_PROXY_HOPS` to match the host before turning on `RATE_LIMIT_PER_MINUTE`, otherwise all users share the proxy's IP. The gateway only protects the services if they are not also publicly reachable.
+When deployed, set `IDENTITY_BASE_URL`, `CONTENT_BASE_URL`, `AI_BASE_URL` and `CORS_ALLOWED_ORIGINS`. The rate limit is off by default and skips `/chat`, which ai-service limits itself: set `TRUSTED_PROXY_HOPS` to match the host before turning on `RATE_LIMIT_PER_MINUTE`, otherwise all users share the proxy's IP. The gateway only protects the services if they are not also publicly reachable.
 
 Cross-service auth: content and AI validate access tokens by calling identity **introspect** (not local-only JWT verify).
 

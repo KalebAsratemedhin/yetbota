@@ -167,6 +167,20 @@ func TestForwardedHeaders(t *testing.T) {
 	}
 }
 
+func TestChatKeepsVisitorHeaders(t *testing.T) {
+	want := map[string]string{"X-Service-Token": "tok", "X-Visitor-Id": "v1", "X-Client-Ip": "203.0.113.7"}
+	res := do(t, "POST", start(t, testConfig(t))+"/chat", nil, want)
+	var echo struct{ Headers http.Header }
+	if err := json.NewDecoder(res.Body).Decode(&echo); err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range want {
+		if got := echo.Headers.Get(name); got != v {
+			t.Errorf("%s = %q, want %q", name, got, v)
+		}
+	}
+}
+
 func TestCORSPreflight(t *testing.T) {
 	gw := start(t, testConfig(t))
 	res := do(t, "OPTIONS", gw+"/posts", nil, map[string]string{"Origin": origin})
@@ -210,6 +224,9 @@ func TestRateLimit(t *testing.T) {
 	}
 	if res := from("203.0.113.2"); res.StatusCode != 200 {
 		t.Errorf("other client: status %d", res.StatusCode)
+	}
+	if res := do(t, "POST", gw+"/chat", nil, map[string]string{"X-Forwarded-For": "203.0.113.1"}); res.StatusCode != 200 {
+		t.Errorf("chat: status %d", res.StatusCode)
 	}
 	if res := do(t, "GET", gw+"/healthz", nil, map[string]string{"X-Forwarded-For": "203.0.113.1"}); res.StatusCode != 200 {
 		t.Errorf("healthz: status %d", res.StatusCode)

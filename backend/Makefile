@@ -4,23 +4,26 @@ COMPOSE := docker compose
 IDENTITY_DIR := identity-service
 CONTENT_DIR := content-service
 AI_DIR := ai-service
+GATEWAY_DIR := gateway-service
 AIR := $(shell command -v air 2>/dev/null || echo "$(shell go env GOPATH)/bin/air")
 AI_UVICORN := $(AI_DIR)/.venv/bin/uvicorn
 
-.PHONY: help tools db-up db-down db-logs db-ps identity identity-once content content-once ai ai-once run up down swagger
+.PHONY: help tools db-up db-down db-logs db-ps identity identity-once content content-once ai ai-once gateway gateway-once run up down swagger
 
 help:
 	@echo "YetBota backend"
 	@echo ""
 	@echo "  make tools         Install Air (hot reload)"
-	@echo "  make up            Start Docker deps, then run all APIs (identity + content + ai)"
-	@echo "  make run           Run identity + content + ai (hot reload)"
+	@echo "  make up            Start Docker deps, then run all APIs (identity + content + ai + gateway)"
+	@echo "  make run           Run identity + content + ai + gateway (hot reload)"
 	@echo "  make identity      Run identity-service with Air"
 	@echo "  make identity-once Run identity-service once (no reload)"
 	@echo "  make content       Run content-service with Air"
 	@echo "  make content-once  Run content-service once (no reload)"
 	@echo "  make ai            Run ai-service with uvicorn --reload"
 	@echo "  make ai-once       Run ai-service once (no reload)"
+	@echo "  make gateway       Run gateway-service with Air"
+	@echo "  make gateway-once  Run gateway-service once (no reload)"
 	@echo "  make db-up         Start Postgres + FalkorDB + Weaviate + RabbitMQ + Adminer"
 	@echo "  make db-down       Stop compose services (keeps volumes)"
 	@echo "  make db-logs       Tail Postgres logs"
@@ -68,9 +71,15 @@ ai: ai-check
 ai-once: ai-check
 	cd $(AI_DIR) && .venv/bin/alembic upgrade head && .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8083
 
+gateway: tools-check
+	cd $(GATEWAY_DIR) && $(AIR)
+
+gateway-once:
+	cd $(GATEWAY_DIR) && go run ./cmd/
+
 # One entry point for all HTTP services (hot reload).
 run: tools-check ai-check
-	$(MAKE) -j3 identity content ai
+	$(MAKE) -j4 identity content ai gateway
 
 up: db-up
 	$(MAKE) run
@@ -79,6 +88,7 @@ swagger:
 	@echo "identity: http://localhost:8081/swagger/index.html"
 	@echo "content:  http://localhost:8082/swagger/index.html"
 	@echo "ai:       http://localhost:8083/healthz"
+	@echo "gateway:  http://localhost:8084/readyz"
 
 tools-check:
 	@command -v $(AIR) >/dev/null 2>&1 || $(MAKE) tools

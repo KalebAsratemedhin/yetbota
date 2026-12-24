@@ -17,6 +17,7 @@ yetbota/
 │   ├── identity-service/     # Auth, profiles, follows, reputation
 │   ├── content-service/      # Posts, feed, places, Q&A, engagement
 │   ├── ai-service/           # Embeddings, place attach, RAG chat
+│   ├── gateway-service/      # Optional single public entry point for the APIs
 │   └── docker-compose.yml    # Postgres, FalkorDB, Weaviate, RabbitMQ, Adminer
 └── practices/                # Design / process references
 ```
@@ -27,6 +28,7 @@ yetbota/
 | Identity API + Swagger | `http://localhost:8081` · `/swagger/index.html` |
 | Content API + Swagger | `http://localhost:8082` · `/swagger/index.html` |
 | AI API | `http://localhost:8083` |
+| API gateway | `http://localhost:8084` |
 | Postgres | `localhost:5433` (`yetbota` / `postgres` / `postgres`) |
 | FalkorDB | `redis://localhost:6380` · UI `http://localhost:3001` |
 | Weaviate | `http://localhost:8085` |
@@ -69,6 +71,23 @@ yetbota/
 | **content-service** | Posts & media metadata, reactions/comments/bookmarks/share, search/hashtags/related, home + trending + top feeds, Q&A, place directory reads, interaction event log → reputation sync | Postgres, FalkorDB (read follows / similar), RabbitMQ publish, Cloudinary sign |
 | **ai-service** | Content embeddings, post `similar` edges, place attach/classify/summary, RAG `/chat` | Postgres, Weaviate, FalkorDB, RabbitMQ consume, Gemini (default) |
 
+### API gateway
+
+`gateway-service` (Go, stateless) puts the three APIs behind one URL. Paths are unchanged: `/auth/*` and `/users/*` go to identity, `/chat` to ai, and everything else public (including `/users/{id}/posts` and `/me/bookmarks`) to content. The allowlist is in `internal/transport/http/router.go`; a new top-level path must be added there. `/internal/*` and `/auth/introspect` are not exposed.
+
+It also handles CORS, request ids (`X-Request-ID`, shared with service logs), a body size cap, upstream timeouts, and an optional per-IP rate limit. Token checks stay in the services.
+
+To send the frontend through it, set both URLs to the gateway:
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8084
+NEXT_PUBLIC_CONTENT_API_BASE_URL=http://localhost:8084
+```
+
+Leave `AI_API_BASE_URL` pointing at ai-service: the Next.js chat route vouches for public visitors with the service token, which the gateway strips from outside requests. `/chat` through the gateway is for signed-in users.
+
+When deployed, set `IDENTITY_BASE_URL`, `CONTENT_BASE_URL`, `AI_BASE_URL` and `CORS_ALLOWED_ORIGINS`. The rate limit is off by default: set `TRUSTED_PROXY_HOPS` to match the host before turning on `RATE_LIMIT_PER_MINUTE`, otherwise all users share the proxy's IP. The gateway only protects the services if they are not also publicly reachable.
+
 Cross-service auth: content and AI validate access tokens by calling identity **introspect** (not local-only JWT verify).
 
 ### Data stores
@@ -98,7 +117,7 @@ Identity and content follow a go-kit layered layout: transport → endpoint → 
 
 ### Frontend
 
-Next.js App Router, TypeScript, Tailwind, RTK Query talking **directly** to identity and content base URLs (CORS on the services). Session: access + refresh in Redux/`localStorage`, refresh-on-401. Compose flow: `/media/sign` → Cloudinary FormData upload → `POST /posts`.
+Next.js App Router, TypeScript, Tailwind, RTK Query talking **directly** to identity and content base URLs by default (CORS on the services), or to the gateway. Session: access + refresh in Redux/`localStorage`, refresh-on-401. Compose flow: `/media/sign` → Cloudinary FormData upload → `POST /posts`.
 
 ---
 
@@ -207,7 +226,7 @@ On attach (and when membership/entries change), AI refreshes the Place **summary
 # Infra
 cd backend && make db-up
 
-# APIs (identity :8081, content :8082, ai :8083) - hot reload
+# APIs (identity :8081, content :8082, ai :8083, gateway :8084) - hot reload
 make up
 # or: make run   # if deps already up
 

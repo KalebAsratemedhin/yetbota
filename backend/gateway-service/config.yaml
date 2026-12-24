@@ -1,0 +1,15 @@
+# Local defaults — override with env / .env
+http:
+  addr: ":8084"
+  max_body_bytes: 4194304 # 4 MiB — avatars (2 MiB) are the largest upload; post media goes to Cloudinary
+  trusted_proxy_hops: 0 # proxies in front of the gateway that append to X-Forwarded-For
+upstreams:
+  identity: "http://localhost:8081"
+  content: "http://localhost:8082"
+  ai: "http://localhost:8083"
+  timeout_seconds: 60 # wait for response headers; chat and cold starts are slow
+rate_limit:
+  requests_per_minute: 0 # per client IP; 0 = off. Set trusted_proxy_hops first when behind a proxy.
+cors:
+  allowed_origins:
+    - "http://localhost:3000"

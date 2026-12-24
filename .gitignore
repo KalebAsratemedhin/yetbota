@@ -1,6 +1,7 @@
 practices/
 backend/identity-service/tmp/
 backend/content-service/tmp/
+backend/gateway-service/tmp/
 .env
 **/.env
 !**/.env.example
